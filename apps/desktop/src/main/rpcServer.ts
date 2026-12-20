@@ -1,5 +1,6 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { timingSafeEqual } from 'node:crypto';
 import type {
   WhiteboardApplyPayload,
   AddAiAnnotationPayload,
@@ -137,6 +138,17 @@ export interface WorkbenchRpcServerOptions {
   /** Called for every authenticated API request (used for the "MCP connected" indicator). */
   onRequest?: (path: string) => void;
   log?: (message: string) => void;
+  /** Accepted access tokens (x-workbench-token / Bearer). Empty or absent = no token required (tests). */
+  tokens?: () => Iterable<string>;
+}
+
+function tokenMatches(given: string, allowed: Iterable<string>): boolean {
+  const g = Buffer.from(given);
+  for (const t of allowed) {
+    const b = Buffer.from(t);
+    if (t && b.length === g.length && timingSafeEqual(b, g)) return true;
+  }
+  return false;
 }
 
 export class WorkbenchRpcServer {
@@ -218,9 +230,12 @@ export class WorkbenchRpcServer {
       if (!isLocalHost(req.headers.host, this.getPort())) throw new HttpError(403, 'Forbidden host');
       if (!isAllowedOrigin(req.headers.origin)) throw new HttpError(403, 'Forbidden origin');
       if (isBrowserCrossSite(req, this.getPort())) throw new HttpError(403, 'Forbidden cross-site request');
-      const expectedToken = process.env['WORKBENCH_RPC_TOKEN'];
-      if (expectedToken && req.headers['x-workbench-token'] !== expectedToken && req.headers.authorization !== `Bearer ${expectedToken}`) {
-        throw new HttpError(401, 'Unauthorized RPC request');
+      const allowed = [...(this.options.tokens?.() ?? []), process.env['WORKBENCH_RPC_TOKEN'] ?? ''].filter(Boolean);
+      const reqPath = (req.url ?? '/').split('?')[0];
+      if (allowed.length && reqPath !== '/health') {
+        const hdr = req.headers['x-workbench-token'];
+        const given = (Array.isArray(hdr) ? hdr[0] : hdr) ?? (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : '');
+        if (!given || !tokenMatches(given, allowed)) throw new HttpError(401, 'Unauthorized RPC request');
       }
       const method = (req.method ?? 'GET').toUpperCase();
       if (method === 'OPTIONS') throw new HttpError(405, 'CORS is not supported');
@@ -290,6 +305,10 @@ export class WorkbenchRpcServer {
         }
         if (typeof payload.comment !== 'string' || !payload.comment.trim()) throw new HttpError(400, 'comment is required');
         if (payload.comment.length > 4000) throw new HttpError(400, 'comment: max 4000 characters');
+        for (const key of ['routeOrActivity', 'deviceLabel'] as const) {
+          const v = (payload as unknown as Record<string, unknown>)[key];
+          if (v !== undefined && v !== null && (typeof v !== 'string' || v.length > 2000)) throw new HttpError(400, `${key}: string, max 2000 characters`);
+        }
         return this.api.addAiAnnotation(payload);
       }
       case '/versions': {
@@ -423,6 +442,8 @@ export class WorkbenchRpcServer {
         const payload = input as unknown as UpdateAnnotationStatusPayload;
         if (typeof payload.id !== 'string' || !payload.id) throw new HttpError(400, 'id is required');
         if (!STATUSES.includes(payload.status) || payload.status === ('all' as string)) throw new HttpError(400, 'invalid status');
+        const note = (payload as unknown as Record<string, unknown>)['note'];
+        if (note !== undefined && note !== null && (typeof note !== 'string' || note.length > 4000)) throw new HttpError(400, 'note: string, max 4000 characters');
         return this.api.updateAnnotationStatus(payload);
       }
       case '/wait-for-reload': {

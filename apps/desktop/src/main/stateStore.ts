@@ -206,7 +206,13 @@ export class StateStore extends EventEmitter<StateStoreEvents> {
   loadUserConfig(): string | null {
     const file = readJsonFile<UserConfigFile>(path.join(this.userDataDir, USER_CONFIG_FILE_NAME));
     if (file) {
-      this.user = { version: 1, lastProjectPath: file.lastProjectPath ?? null, recentProjects: file.recentProjects ?? [], config: file.config ?? {} };
+      // Hand-edited or damaged file: take only what has the right shape.
+      this.user = {
+        version: 1,
+        lastProjectPath: typeof file.lastProjectPath === 'string' ? file.lastProjectPath : null,
+        recentProjects: Array.isArray(file.recentProjects) ? file.recentProjects.filter((p): p is string => typeof p === 'string') : [],
+        config: file.config && typeof file.config === 'object' && !Array.isArray(file.config) ? file.config : {},
+      };
     }
     this.config = mergeConfig(defaultConfig(), this.user.config);
     const last = this.user.lastProjectPath;
@@ -250,11 +256,12 @@ export class StateStore extends EventEmitter<StateStoreEvents> {
     this.activeTargetId = (savedTarget && this.detectedTargets.some((t) => t.id === savedTarget) ? savedTarget : this.detectedTargets[0]?.id) ?? null;
     this.annotations = Array.isArray(file?.annotations) ? file!.annotations.filter((a) => a && typeof a.id === 'string') : [];
     this.deletedAnnotations =
-      file?.deletedAnnotations && typeof file.deletedAnnotations === 'object' ? { ...file.deletedAnnotations } : {};
+      file?.deletedAnnotations && typeof file.deletedAnnotations === 'object' && !Array.isArray(file.deletedAnnotations) ? { ...file.deletedAnnotations } : {};
     this.chat = Array.isArray(file?.chat) ? file!.chat : [];
     const fromIds = counterFromIds(this.annotations);
-    const stored = file?.counters ?? { D: 0, M: 0, AI: 0 };
-    this.counters = { D: Math.max(fromIds.D, stored.D ?? 0), M: Math.max(fromIds.M, stored.M ?? 0), AI: Math.max(fromIds.AI, stored.AI ?? 0) };
+    const stored = (file?.counters && typeof file.counters === 'object' ? file.counters : {}) as Partial<Record<'D' | 'M' | 'AI', unknown>>;
+    const count = (v: unknown): number => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : 0);
+    this.counters = { D: Math.max(fromIds.D, count(stored.D)), M: Math.max(fromIds.M, count(stored.M)), AI: Math.max(fromIds.AI, count(stored.AI)) };
     const rawSessionId = file?.chatSessionId;
     this.chatSessionId =
       typeof rawSessionId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawSessionId)

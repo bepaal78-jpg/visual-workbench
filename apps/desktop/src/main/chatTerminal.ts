@@ -114,7 +114,8 @@ export function localSpawnSpec(
     if (toolId === 'custom') return custom.trim() ? { file: comspec, args: `/d /s /c "${custom.trim().replace(/[\r\n]+/g, ' ')}"`, cwd } : null;
     if (/\.exe$/i.test(exe!)) return { file: exe!, args: [], cwd };
     if (/\.ps1$/i.test(exe!)) return { file: 'powershell.exe', args: ['-NoLogo', '-ExecutionPolicy', 'Bypass', '-File', exe!], cwd };
-    return { file: comspec, args: ['/d', '/s', '/c', `"${exe}"`], cwd };
+    // Raw command line (see above): /s strips the outer quotes, the inner ones keep paths with spaces intact.
+    return { file: comspec, args: `/d /s /c ""${exe}""`, cwd };
   }
   const shell = env['SHELL'] || '/bin/sh';
   const cmd = posixToolCommand(toolId, exe ? shQuote(exe) : null, custom);

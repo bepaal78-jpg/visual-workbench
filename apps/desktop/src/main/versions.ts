@@ -10,7 +10,7 @@
 import { spawn } from 'node:child_process';
 import { aliasTargetPort, aliasUrl, isAliasHost } from './previewOrigin.js';
 import { createHash } from 'node:crypto';
-import { createReadStream, existsSync, mkdirSync, promises as fs, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, promises as fs, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
@@ -375,6 +375,16 @@ export function serveStatic(root: string): Promise<{ port: number; close: () => 
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Nicht gefunden');
       return;
     }
+    // A symlink/junction inside the version must not serve files from outside it.
+    try {
+      if (!inside(realpathSync(root), realpathSync(file))) {
+        res.writeHead(403).end();
+        return;
+      }
+    } catch {
+      res.writeHead(404).end();
+      return;
+    }
     res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream', 'Cache-Control': 'no-store' });
     createReadStream(file).on('error', () => res.end()).pipe(res);
   });
@@ -393,7 +403,11 @@ export function serveStatic(root: string): Promise<{ port: number; close: () => 
     for (const port of [...VERSION_PORTS, 0]) {
       try {
         const bound = await tryListen(port);
-        return { port: bound, close: () => server.close(), basePath };
+        return { port: bound, close: () => {
+          // Fixed ports get reused: drop idle keep-alive sockets so a later server on this port starts clean.
+          server.closeAllConnections();
+          server.close();
+        }, basePath };
       } catch (err) {
         if (port === 0) throw err;
       }
@@ -428,14 +442,16 @@ function sshExecutable(): string {
  * (`nice`/`ionice`) – the expensive part (unpacking, serving) always runs on this PC.
  */
 export function fetchRemoteDir(env: SshEnvironment, remoteDir: string, localDir: string, timeoutMs = 180_000): Promise<void> {
-  rmSync(localDir, { recursive: true, force: true });
-  mkdirSync(localDir, { recursive: true });
+  // Unpack next to the target and swap only on success: a failed/aborted copy keeps the old cache.
+  const partDir = `${localDir}.part`;
+  rmSync(partDir, { recursive: true, force: true });
+  mkdirSync(partDir, { recursive: true });
   const excludes = [...SKIP_DIRS, '.env', '.env.*'].map((d) => `--exclude=${shQuote(d)}`).join(' ');
   const tarCmd = `tar cf - ${excludes} -C ${shQuote(remoteDir)} .`;
   const remoteCmd = `if command -v ionice >/dev/null 2>&1; then exec ionice -c3 nice -n 19 ${tarCmd}; else exec nice -n 19 ${tarCmd}; fi`;
   return new Promise((resolve, reject) => {
     const ssh = spawn(sshExecutable(), [...sshBaseArgs(env), remoteCmd], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    const tar = spawn(tarExecutable(), ['-xf', '-', '-C', localDir], { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
+    const tar = spawn(tarExecutable(), ['-xf', '-', '-C', partDir], { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
     let err = '';
     let done = false;
     const finish = (e?: Error): void => {
@@ -445,8 +461,17 @@ export function fetchRemoteDir(env: SshEnvironment, remoteDir: string, localDir:
       if (e) {
         ssh.kill();
         tar.kill();
+        rmSync(partDir, { recursive: true, force: true });
         reject(e);
-      } else resolve();
+        return;
+      }
+      try {
+        rmSync(localDir, { recursive: true, force: true });
+        renameSync(partDir, localDir);
+        resolve();
+      } catch (err) {
+        reject(err as Error);
+      }
     };
     const timer = setTimeout(() => finish(new Error('Zeitüberschreitung beim Laden der Version')), timeoutMs);
     ssh.stdout.pipe(tar.stdin);
@@ -454,12 +479,16 @@ export function fetchRemoteDir(env: SshEnvironment, remoteDir: string, localDir:
     tar.stderr.on('data', (d: Buffer) => (err += d.toString('utf8')));
     ssh.once('error', (e) => finish(e));
     tar.once('error', (e) => finish(e));
-    let sshCode: number | null = null;
-    ssh.once('exit', (code) => (sshCode = code));
-    tar.once('exit', (code) => {
-      if (code === 0 && (sshCode === 0 || sshCode === null)) finish();
-      else finish(new Error(err.trim().split(/\r?\n/).slice(-2).join(' ') || `Kopieren fehlgeschlagen (Code ${sshCode ?? code})`));
-    });
+    // Both must end cleanly: tar can finish before ssh reports a failure (truncated stream).
+    let sshCode: number | null | undefined;
+    let tarCode: number | null | undefined;
+    const settle = (): void => {
+      if (sshCode === undefined || tarCode === undefined) return;
+      if (tarCode === 0 && sshCode === 0) finish();
+      else finish(new Error(err.trim().split(/\r?\n/).slice(-2).join(' ') || `Kopieren fehlgeschlagen (Code ${sshCode || tarCode})`));
+    };
+    ssh.once('exit', (code) => ((sshCode = code), settle()));
+    tar.once('exit', (code) => ((tarCode = code), settle()));
   });
 }
 

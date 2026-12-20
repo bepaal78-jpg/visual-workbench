@@ -25,7 +25,7 @@ import type { AdbCommandAction } from '../types/workbenchApi';
 import { useElementSize } from '../hooks/useElementSize';
 import { useAnnotationTools } from '../hooks/useAnnotationTools';
 import { captureToDataUrl } from '../lib/image';
-import { cn, urlPath } from '../lib/format';
+import { cn, pageRoute } from '../lib/format';
 import { AnnotationOverlay } from './AnnotationOverlay';
 import { computeDeviceGeometry, DeviceFrame } from './DeviceFrame';
 import { PreviewFrame, type PreviewFrameHandle } from './PreviewFrame';
@@ -146,17 +146,19 @@ export function MobilePreviewPanel({ active = true, maximized, onToggleMaximize,
     ? `${activeAdb?.model ?? 'Android'} (ADB)`
     : `${simProfile.name} (${geometry.screenW}×${geometry.screenH})`;
 
+  const devUrls = [devServer.desktopUrl, devServer.mobileUrl];
+  const devKey = devUrls.join(' ');
   const getRoute = useCallback(() => {
     if (adbMode) return activeAdb ? `adb://${activeAdb.serial}` : 'adb';
-    return urlPath(frameRef.current?.getURL() ?? currentUrl);
-  }, [activeAdb, adbMode, currentUrl]);
+    return pageRoute(frameRef.current?.getURL() || currentUrl, devKey.split(' '));
+  }, [activeAdb, adbMode, currentUrl, devKey]);
 
   const tools = useAnnotationTools({
     surface: 'mobile',
     frameRef,
     deviceLabel,
     getRoute,
-    currentRoute: adbMode ? (activeAdb ? `adb://${activeAdb.serial}` : 'adb') : urlPath(currentUrl),
+    currentRoute: adbMode ? (activeAdb ? `adb://${activeAdb.serial}` : 'adb') : pageRoute(currentUrl, devUrls),
     enableProbe: !adbMode,
   });
 
@@ -419,6 +421,7 @@ export function MobilePreviewPanel({ active = true, maximized, onToggleMaximize,
                   <AnnotationOverlay
                     surface="mobile"
                     annotations={tools.here}
+                  pageKey={tools.pageKey}
             linkCandidates={tools.linkCandidates}
                     mode={interactionMode}
                     scale={scale}

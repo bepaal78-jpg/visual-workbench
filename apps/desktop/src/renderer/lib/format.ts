@@ -113,6 +113,38 @@ export function urlPath(url: string | null | undefined): string {
   }
 }
 
+/**
+ * Page identity of a preview URL for markings. The project's own pages (localhost, LAN, the dev server's
+ * host) keep their path only, so markings survive a port change of the dev server. Any other site
+ * carries its origin: "/" on one site is not "/" on another.
+ */
+export function pageRoute(url: string | null | undefined, devUrls: Array<string | null | undefined> = []): string {
+  const path = urlPath(url);
+  if (!url || url.startsWith('data:')) return path;
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return path;
+    const h = u.hostname.toLowerCase();
+    const local =
+      h === 'localhost' ||
+      h.endsWith('.localhost') ||
+      h === '127.0.0.1' ||
+      h === '[::1]' ||
+      h === '0.0.0.0' ||
+      /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(h) ||
+      devUrls.some((d) => {
+        try {
+          return !!d && new URL(d).hostname.toLowerCase() === h;
+        } catch {
+          return false;
+        }
+      });
+    return local ? path : `${u.origin}${path}`;
+  } catch {
+    return path;
+  }
+}
+
 export function hostOf(url: string | null | undefined): string {
   if (!url) return '';
   if (url.startsWith('data:')) return 'demo';

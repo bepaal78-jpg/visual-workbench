@@ -26,6 +26,8 @@ interface AnnotationOverlayProps {
   mode: InteractionMode;
   /** Visual scale applied to the preview container – badges are counter-scaled to stay readable. */
   scale?: number;
+  /** Identity of the page shown: when it changes, an unsaved draft and the hover box are dropped. */
+  pageKey?: string;
   /** Element picker: returns the element under the normalized point. */
   probe?: (nx: number, ny: number) => Promise<ProbeResult | null>;
   /** Called when the user releases a new box / picks an element (e.g. to start a capture early). */
@@ -78,6 +80,7 @@ export function AnnotationOverlay({
   mode,
   scale = 1,
   probe,
+  pageKey,
   onDraftStart,
   onCreate,
   onBadgeClick,
@@ -103,6 +106,14 @@ export function AnnotationOverlay({
       dragStart.current = null;
     }
   }, [annotating]);
+
+  // Another page (navigation, version switch): nothing of the old page may stay on screen.
+  useEffect(() => {
+    setDraft(null);
+    setHover(null);
+    setDragRect(null);
+    dragStart.current = null;
+  }, [pageKey]);
 
   const normPoint = useCallback((clientX: number, clientY: number) => {
     const el = rootRef.current;

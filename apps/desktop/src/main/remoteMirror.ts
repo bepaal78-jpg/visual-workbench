@@ -287,6 +287,7 @@ if fd < 0:
     state = {}
     for d, files in walk(ROOT):
         for name in files:
+            if skip_file(name): continue
             p = os.path.join(d, name)
             try: st = os.stat(p); state[p] = (st.st_size, st.st_mtime_ns)
             except OSError: pass

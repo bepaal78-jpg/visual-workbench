@@ -112,7 +112,7 @@ describe('chat terminal commands', () => {
     assert.deepEqual(localSpawnSpec('codex', 'C:\\p', '', () => 'C:\\bin\\codex.exe', 'win32', winEnv), { file: 'C:\\bin\\codex.exe', args: [], cwd: 'C:\\p' });
     assert.deepEqual(localSpawnSpec('claude', 'C:\\p', '', () => 'C:\\npm\\claude.cmd', 'win32', winEnv), {
       file: 'C:\\Windows\\system32\\cmd.exe',
-      args: ['/d', '/s', '/c', '"C:\\npm\\claude.cmd"'],
+      args: '/d /s /c ""C:\\npm\\claude.cmd""',
       cwd: 'C:\\p',
     });
     assert.deepEqual(localSpawnSpec('shell', 'C:\\p', '', () => null, 'win32', winEnv)?.file, 'powershell.exe');
@@ -295,7 +295,10 @@ describe('chat terminal custom command', () => {
     const b = await terms.open({ toolId: 'custom', project, customCommand: 'two', cols: 80, rows: 24 });
     assert.notEqual(b.id, a.id);
     assert.equal(ptys[0]!.killed, false);
-    assert.deepEqual(ptys[1]!.args.at(-1), 'two');
+    // Windows passes custom commands as one raw cmd.exe line, POSIX as an argv array.
+    const args = ptys[1]!.args;
+    if (typeof args === 'string') assert.match(args, /"two"$/);
+    else assert.deepEqual(args.at(-1), 'two');
     const back = await terms.open({ toolId: 'custom', project, customCommand: 'one', cols: 80, rows: 24 });
     assert.equal(back.id, a.id);
     assert.equal(ptys.length, 2);

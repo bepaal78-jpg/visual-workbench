@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { DEFAULT_WORKBENCH_RPC_PORT } from '@visual-workbench/core';
 import type {
   EnsureDevPayload,
@@ -50,6 +53,8 @@ export interface WorkbenchRpcClientOptions {
   fetch?: FetchLike;
   /** Default request timeout in ms (default 15000). */
   timeoutMs?: number;
+  /** Access token; default: resolveRpcToken() on every request (the Workbench may create it later). */
+  token?: string;
 }
 
 export class WorkbenchRpcError extends Error {
@@ -71,15 +76,28 @@ export function resolveRpcBaseUrl(env: NodeJS.ProcessEnv = process.env): string 
   return `http://127.0.0.1:${usePort}`;
 }
 
+/** Access token: WORKBENCH_RPC_TOKEN, else the one the Workbench keeps in ~/.t3-workbench/rpc-token. */
+export function resolveRpcToken(env: NodeJS.ProcessEnv = process.env): string {
+  const fromEnv = env['WORKBENCH_RPC_TOKEN']?.trim();
+  if (fromEnv) return fromEnv;
+  try {
+    return readFileSync(join(homedir(), '.t3-workbench', 'rpc-token'), 'utf8').trim();
+  } catch {
+    return '';
+  }
+}
+
 export class WorkbenchRpcClient implements WorkbenchRpcApi {
   readonly baseUrl: string;
   private readonly fetchImpl: FetchLike;
   private readonly timeoutMs: number;
+  private readonly explicitToken: string | undefined;
 
   constructor(options: WorkbenchRpcClientOptions = {}) {
     this.baseUrl = (options.baseUrl ?? resolveRpcBaseUrl()).replace(/\/+$/, '');
     this.fetchImpl = options.fetch ?? ((input, init) => fetch(input, init));
     this.timeoutMs = options.timeoutMs ?? 15000;
+    this.explicitToken = options.token;
   }
 
   private async request<T>(
@@ -91,9 +109,14 @@ export class WorkbenchRpcClient implements WorkbenchRpcApi {
     for (const [key, value] of Object.entries(options.query ?? {})) {
       if (value !== undefined) url.searchParams.set(key, String(value));
     }
+    const token = this.explicitToken ?? resolveRpcToken();
     const init: RequestInit = {
       method,
-      headers: { accept: 'application/json', ...(method === 'POST' ? { 'content-type': 'application/json' } : {}) },
+      headers: {
+        accept: 'application/json',
+        ...(method === 'POST' ? { 'content-type': 'application/json' } : {}),
+        ...(token ? { 'x-workbench-token': token } : {}),
+      },
       signal: AbortSignal.timeout(options.timeoutMs ?? this.timeoutMs),
     };
     if (method === 'POST') init.body = JSON.stringify(options.body ?? {});

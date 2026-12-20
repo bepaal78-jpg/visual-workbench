@@ -7,11 +7,14 @@ import { buildPresenceScript, buildProbeScript, buildRevealScript, buildScrollSc
 import { useWorkbenchState } from '../state/WorkbenchContext';
 import { useVersionView } from '../state/versionView';
 
-/** Route identity for markings: path + query (+ hash routes like "#/settings"), no trailing slash, no plain anchors. */
+/**
+ * Route identity for markings: [origin +] path + query (+ hash routes like "#/settings", "#!/a", "#page=2"),
+ * no trailing slash. Plain anchors ("#pricing") are the same page.
+ */
 export function routeKey(route: string | null | undefined): string {
   let r = (route ?? '/').trim() || '/';
   const hashAt = r.indexOf('#');
-  if (hashAt >= 0 && !r.slice(hashAt + 1).startsWith('/')) r = r.slice(0, hashAt);
+  if (hashAt >= 0 && !/^[/!]|[/=]/.test(r.slice(hashAt + 1))) r = r.slice(0, hashAt);
   r = r.replace(/\/+(?=($|\?|#))/, '');
   return r || '/';
 }
@@ -56,10 +59,7 @@ export function useAnnotationTools({ surface, frameRef, deviceLabel, getRoute, c
    * changing the URL, so the preview is asked while markings are shown. The answer also carries
    * where the element is right now, so a marking follows it while the page scrolls.
    */
-  const [live, setLive] = useState<{ hidden: ReadonlySet<string>; boxes: ReadonlyMap<string, PresenceHit> }>({
-    hidden: new Set(),
-    boxes: new Map(),
-  });
+  const [live, setLive] = useState<{ key: string; boxes: ReadonlyMap<string, PresenceHit> }>({ key: '', boxes: new Map() });
   const presenceItems = useMemo<PresenceItem[]>(
     () =>
       samePage.flatMap((a) => {
@@ -74,7 +74,7 @@ export function useAnnotationTools({ surface, frameRef, deviceLabel, getRoute, c
   const checkNow = useRef<() => void>(() => undefined);
   useEffect(() => {
     if (!enableProbe || presenceItems.length === 0) {
-      setLive((prev) => (prev.hidden.size || prev.boxes.size ? { hidden: new Set(), boxes: new Map() } : prev));
+      setLive((prev) => (prev.key || prev.boxes.size ? { key: '', boxes: new Map() } : prev));
       checkNow.current = () => undefined;
       return;
     }
@@ -93,16 +93,15 @@ export function useAnnotationTools({ surface, frameRef, deviceLabel, getRoute, c
         if (typeof x === 'string') boxes.set(x, { id: x });
         else if (x && typeof x === 'object' && typeof (x as PresenceHit).id === 'string') boxes.set((x as PresenceHit).id, x as PresenceHit);
       }
-      const hidden = presenceItems.filter((p) => !boxes.has(p.id)).map((p) => p.id);
       setLive((prev) => {
-        const sameHidden = prev.hidden.size === hidden.length && hidden.every((id) => prev.hidden.has(id));
-        const sameBoxes =
+        const same =
+          prev.key === presenceKey &&
           prev.boxes.size === boxes.size &&
           [...boxes].every(([id, b]) => {
             const o = prev.boxes.get(id);
             return !!o && o.x === b.x && o.y === b.y && o.width === b.width && o.height === b.height && o.vw === b.vw && o.vh === b.vh;
           });
-        return sameHidden && sameBoxes ? prev : { hidden: sameHidden ? prev.hidden : new Set(hidden), boxes };
+        return same ? prev : { key: presenceKey, boxes };
       });
     };
     checkNow.current = () => void check();
@@ -110,19 +109,32 @@ export function useAnnotationTools({ surface, frameRef, deviceLabel, getRoute, c
     // Gentle poll interval (2 s): keeps laptop CPU low while markings still follow layout/scroll changes.
     // Never runs while hidden or when no annotation matches the current page, and never overlaps.
     const timer = window.setInterval(() => void check(), 2000);
+    // A freshly opened page draws its content a moment later: look again soon, so markings appear quickly.
+    const soon = [300, 800, 1400].map((ms) => window.setTimeout(() => void check(), ms));
     return () => {
       alive = false;
       checkNow.current = () => undefined;
       window.clearInterval(timer);
+      soon.forEach((t) => window.clearTimeout(t));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enableProbe, frameRef, presenceKey]);
 
-  /** Only those that belong to what is on screen right now – drawn where their element is now. */
+  /**
+   * Only those that belong to what is on screen right now – drawn where their element is now.
+   * A marking tied to an element shows only once this very page confirmed the element: right after
+   * navigating (or while the page is still loading) nothing from before lingers.
+   */
+  const checkable = useMemo(() => new Set(presenceItems.map((p) => p.id)), [presenceItems]);
   const here = useMemo(
-    () => samePage.filter((a) => !live.hidden.has(a.id)).map((a) => followElement(a, live.boxes.get(a.id))),
-    [samePage, live],
+    () =>
+      samePage
+        .filter((a) => !enableProbe || !checkable.has(a.id) || (live.key === presenceKey && live.boxes.has(a.id)))
+        .map((a) => followElement(a, live.key === presenceKey ? live.boxes.get(a.id) : undefined)),
+    [samePage, live, enableProbe, checkable, presenceKey],
   );
+  /** Changes whenever the page (or version) changes: an unsaved draft of the old page is dropped. */
+  const pageKey = `${routeKey(currentRoute)}|${versionName ?? ''}`;
   /** Markings a new one can be linked with (any page, version or surface). */
   const linkCandidates = useMemo(() => state.annotations.filter((a) => a.status !== 'resolved'), [state.annotations]);
 
@@ -207,14 +219,14 @@ export function useAnnotationTools({ surface, frameRef, deviceLabel, getRoute, c
       if (!frame) return;
       const want = routeKey(a.routeOrActivity);
       const liveUrl = frame.getURL();
-      const currentPath = liveUrl && !liveUrl.startsWith('about:') ? urlPathOf(liveUrl) : routeRef.current;
-      if (want !== routeKey(currentPath) && a.routeOrActivity.startsWith('/')) {
+      const currentPath = liveUrl && !liveUrl.startsWith('about:') ? getRoute() : routeRef.current;
+      if (want !== routeKey(currentPath) && /^(\/|https?:\/\/)/.test(a.routeOrActivity)) {
         await frame.executeJavaScript(`location.assign(${JSON.stringify(a.routeOrActivity)}), true`).catch(() => null);
         // wait for the page (and a single-page app's view) to arrive
         for (let i = 0; i < 40 && !cancelled; i++) {
           await new Promise((r) => setTimeout(r, 250));
           const url = frameRef?.current?.getURL();
-          if (url && routeKey(urlPathOf(url)) === want && (await frameRef?.current?.executeJavaScript('document.readyState')) === 'complete') break;
+          if (url && routeKey(getRoute()) === want && (await frameRef?.current?.executeJavaScript('document.readyState')) === 'complete') break;
         }
         await new Promise((r) => setTimeout(r, 300));
       }
@@ -244,16 +256,8 @@ export function useAnnotationTools({ surface, frameRef, deviceLabel, getRoute, c
     scroll: enableProbe ? scroll : undefined,
     onDraftStart,
     onCreate,
+    pageKey,
   };
-}
-
-function urlPathOf(url: string): string {
-  try {
-    const u = new URL(url);
-    return `${u.pathname}${u.search}${u.hash}`;
-  } catch {
-    return url;
-  }
 }
 
 /**

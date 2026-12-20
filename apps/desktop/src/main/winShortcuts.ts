@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFile } from 'node:fs/promises';
 import path from 'node:path';
 
 export interface ShortcutLinkInfo {
@@ -224,7 +225,7 @@ export async function syncExeIcon(opts: SyncExeIconOptions): Promise<'skipped' |
   }
   const fresh = `${exePath}.new`;
   try {
-    copyFileSync(exePath, fresh);
+    await copyFile(exePath, fresh); // ~250 MB: async, never blocks the main thread
     const code = await run(rceditPath, [fresh, '--set-icon', iconPath], 60_000);
     if (code !== 0 || statSync(fresh).size < size / 2) throw new Error(`rcedit exit ${code}`);
     renameSync(exePath, `${exePath}.old-${Date.now()}`);

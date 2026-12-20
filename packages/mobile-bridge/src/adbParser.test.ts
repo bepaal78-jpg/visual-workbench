@@ -8,6 +8,7 @@ import {
   normalizeKeyCode,
   parseAdbDevicesOutput,
   parseBounds,
+  decodeXmlEntities,
   parseUiAutomatorXml,
   parseWmSizeOutput,
 } from './index.js';
@@ -298,5 +299,12 @@ describe('AdbClient', () => {
       args[0] === 'version' ? ok('v') : { code: 1, stdout: Buffer.alloc(0), stderr: Buffer.from('error: device offline\n') };
     const res = await new AdbClient({ exec }).sendTap('S', 1, 1);
     assert.deepEqual(res, { ok: false, message: 'Tap failed: error: device offline' });
+  });
+});
+
+describe('decodeXmlEntities', () => {
+  it('keeps out-of-range numeric entities instead of throwing', () => {
+    assert.equal(decodeXmlEntities('a&#x110000;b&#99999999999;c&#65;'), 'a&#x110000;b&#99999999999;cA');
+    assert.doesNotThrow(() => parseUiAutomatorXml('<hierarchy><node text="&#x110000;" bounds="[0,0][100,100]" class="Text"/></hierarchy>'));
   });
 });

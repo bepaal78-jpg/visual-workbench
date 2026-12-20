@@ -21,7 +21,7 @@ import { useWorkbenchState } from '../state/WorkbenchContext';
 import { useElementSize } from '../hooks/useElementSize';
 import { usePersistentState } from '../hooks/usePersistentState';
 import { useAnnotationTools } from '../hooks/useAnnotationTools';
-import { displayUrl, normalizeUrlInput, syncRoute, urlPath } from '../lib/format';
+import { displayUrl, normalizeUrlInput, pageRoute, syncRoute } from '../lib/format';
 import { AnnotationOverlay } from './AnnotationOverlay';
 import { DevServerGate, useDevServerGate } from './DevServerGate';
 import { PreviewFrame, type PreviewFrameHandle } from './PreviewFrame';
@@ -183,9 +183,11 @@ export function DesktopPreviewPanel({ zoomOverride, maximized, onToggleMaximize,
   const nativeRoute = `app://${(dock.exe ?? 'app').toLowerCase()}`;
 
   // ---- annotations ---------------------------------------------------------
+  const devUrls = [devServer.desktopUrl, devServer.mobileUrl];
+  const devKey = devUrls.join(' ');
   const getRoute = useCallback(
-    () => (nativeDocked ? nativeRoute : urlPath(frameRef.current?.getURL() ?? currentUrl)),
-    [currentUrl, nativeDocked, nativeRoute],
+    () => (nativeDocked ? nativeRoute : pageRoute(frameRef.current?.getURL() || currentUrl, devKey.split(' '))),
+    [currentUrl, devKey, nativeDocked, nativeRoute],
   );
   const nativeCapture = useCallback(() => Promise.resolve(frozenRef.current), []);
   const tools = useAnnotationTools({
@@ -193,7 +195,7 @@ export function DesktopPreviewPanel({ zoomOverride, maximized, onToggleMaximize,
     frameRef,
     deviceLabel: nativeDocked ? `Desktop-App ${dock.title ?? ''}`.trim() : deviceLabel,
     getRoute,
-    currentRoute: nativeDocked ? nativeRoute : urlPath(currentUrl),
+    currentRoute: nativeDocked ? nativeRoute : pageRoute(currentUrl, devUrls),
     enableProbe: !nativeDocked,
     ...(nativeDocked ? { captureOverride: nativeCapture } : {}),
   });
@@ -400,6 +402,7 @@ export function DesktopPreviewPanel({ zoomOverride, maximized, onToggleMaximize,
                 <AnnotationOverlay
                   surface="desktop"
                   annotations={tools.here}
+                  pageKey={tools.pageKey}
                   linkCandidates={tools.linkCandidates}
                   mode={interactionMode}
                   scale={1}
@@ -477,6 +480,7 @@ export function DesktopPreviewPanel({ zoomOverride, maximized, onToggleMaximize,
                       <AnnotationOverlay
                         surface="desktop"
                         annotations={tools.here}
+                  pageKey={tools.pageKey}
                         linkCandidates={tools.linkCandidates}
                         mode={interactionMode}
                         scale={geometry.scale}
@@ -551,6 +555,7 @@ export function DesktopPreviewPanel({ zoomOverride, maximized, onToggleMaximize,
                 <AnnotationOverlay
                   surface="desktop"
                   annotations={tools.here}
+                  pageKey={tools.pageKey}
                         linkCandidates={tools.linkCandidates}
                   mode={interactionMode}
                   scale={geometry.scale}

@@ -7,6 +7,7 @@
 <p align="center">
   <a href="https://github.com/bepaal78-jpg/visual-workbench/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/bepaal78-jpg/visual-workbench/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
+  <a href="https://github.com/bepaal78-jpg/visual-workbench/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/bepaal78-jpg/visual-workbench"></a>
   <img alt="MCP server" src="https://img.shields.io/badge/MCP-22%20tools-8b5cf6">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey">
 </p>

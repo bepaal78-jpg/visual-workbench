@@ -875,7 +875,8 @@ export class PreviewController {
     if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return null;
     if (isNormalized(x) || isNormalized(y)) {
       const vp = (await wc.executeJavaScript('[window.innerWidth, window.innerHeight]', false).catch(() => [0, 0])) as [number, number];
-      return { x: Math.round(x <= 1 ? x * vp[0] : x), y: Math.round(y <= 1 ? y * vp[1] : y) };
+      const frac = (n: number): boolean => n >= 0 && n <= 1;
+      return { x: Math.round(frac(x) ? x * vp[0] : x), y: Math.round(frac(y) ? y * vp[1] : y) };
     }
     return { x: Math.round(x), y: Math.round(y) };
   }
@@ -1220,8 +1221,8 @@ export async function captureNativeWindow(
       (err, so) => resolve(err ? null : so.toString()),
     );
   });
-  if (stdout == null) return null;
   try {
+    if (stdout == null) return null;
     const png = await fs.readFile(out);
     const img = nativeImage.createFromBuffer(png);
     const { width, height } = img.getSize();

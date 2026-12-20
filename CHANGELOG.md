@@ -1,0 +1,105 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.99] - 2026-12-21
+
+### Changed
+- Markings stay on the page they belong to. Leaving the page hides them right away, and an unsaved draft of the old page is dropped. They only come back on the same page, never on a look-alike one.
+  - A marking tied to an element shows only after the current page confirmed that element (same text), not on a similar view with an element at the same spot.
+  - Pages on other sites carry their origin: "/" on one site is not "/" on another.
+  - Hash routes such as `#!/page` or `#page=2` count as separate pages.
+- CI runs on Ubuntu and Windows, with least-privilege permissions and GitHub Actions pinned to commit SHAs.
+- `npm start` downloads the Electron binary on first run when `npm install` skipped its install script.
+- An explicit `--user-data-dir` is always honoured and never touches the real desktop shortcuts.
+
+### Added
+- `CHANGELOG.md`, `.gitattributes`, `CODEOWNERS`, Dependabot and CodeQL configuration.
+
+### Security
+- The local MCP/RPC server now requires an access token. The Workbench keeps it in `~/.t3-workbench/rpc-token` (readable only by you), and each SSH server keeps its own. Other users on a shared server can no longer reach your Workbench through the MCP tunnel. `WORKBENCH_RPC_TOKEN` still works as an override.
+- The version preview server no longer follows symlinks or junctions out of the version folder.
+- Annotation fields sent over MCP have length limits.
+
+### Fixed
+- Windows: chat tools installed in a folder with spaces start correctly.
+- Loading an older version from a server no longer wipes the cached copy when the download fails or is cut off.
+- Profile sync keeps unsent changes when writing to the server fails.
+- Server mirror (poll mode) no longer deletes local files that are excluded from mirroring.
+- Project groups of an offline server are kept.
+- Changing the MCP port moves the server tunnels to the new port and rolls the setting back if the port is taken.
+- Manual reload on frameworks that restart the dev server no longer stays stuck on "reloading".
+- Wi-Fi phone pairing no longer saves a USB-connected phone under the Wi-Fi address.
+- The preview no longer redirects away from another app on a port the previous project used.
+- AI clicks with negative pixel coordinates land where intended.
+- A damaged settings or project file no longer crashes project opening or produces `DNaN` marker ids.
+- Out-of-range XML entities in Android screen dumps no longer crash the inspector.
+- First start on Windows no longer stalls while the app icon is updated.
+- Window screenshots no longer leave temp files behind on failure.
+- Tests run reliably on Windows.
+
+### Licensing
+- `THIRD_PARTY_NOTICES.md` lists the bundled scrcpy server (Apache-2.0, full text in `licenses/`), Electron, node-pty, Koffi and rcedit; the Windows build ships these notices.
+
+## [0.1.98] - 2026-12-20
+
+### Added
+- Built-in guide: opens on first start and explains every area of the app. Open it again from the **?** button or *Open guide* in the command palette. English and German.
+- [`docs/GUIDE.md`](docs/GUIDE.md): the full guide, linked from the README.
+
+## [0.1.97] - 2026-12-20
+
+### Fixed
+- Server projects whose folder no longer exists on the server are dropped from the project list and no longer reopen on start.
+- Plain shell terminal: pasted text is no longer sent with an automatic Enter.
+- The "HMR active" badge only shows for frameworks with hot module reload; other projects show "Auto-Reload".
+- No `npm install` for a `package.json` without dependencies.
+- Translation and plural fixes.
+
+## [0.1.96] - 2026-12-20
+
+### Fixed
+- Terminal chats: custom commands keep their own session, a missing project folder shows an error instead of falling back to the home folder, and finished terminals release their console.
+- Cursor Agent shows the Windows install command on Windows.
+- The chat location popover is no longer cut off in narrow windows.
+- Servers: stricter port and host validation (including IPv6), in-app confirmation before removing a server.
+- Projects: safer project names, Windows reserved names rejected, all projects listed.
+- Deleting a marker removes the links to it, and marker boxes stay inside the page.
+- Static HTML projects start on the built-in live server instead of downloading Vite.
+- Error messages show the plain, translated text.
+
+## [0.1.95] - 2026-12-20
+
+### Added
+- Server management: store SSH servers and environments in the settings. Remote projects that are too big to mirror ask for a subfolder instead of failing.
+- Settings search filters single rows across all pages; URL, port and device preset fields are validated before saving.
+
+### Security
+- Whiteboard: stricter SVG and image sanitizing, size and coordinate limits, escaped table cells.
+- Local RPC server rejects cross-site browser requests and validates all input more strictly.
+
+### Fixed
+- No crash on over-long Windows paths or unusual `package.json` scripts. Opening two projects quickly in a row no longer mixes them up.
+- Hotkey labels in tooltips follow your own shortcuts.
+
+## [0.1.94] - 2026-12-20
+
+First public release.
+
+### Added
+- Any coding agent in the chat column: built-in chat, terminal agents, a plain shell or your own command.
+- Live desktop and phone previews side by side, with device frames.
+- Visual markers sent to the agent with screenshots.
+- Shared whiteboard for you and the agent.
+- Built-in MCP server, so agents can see and drive the previews.
+- Remote projects over SSH, mirrored on your PC.
+
+[Unreleased]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.99...HEAD
+[0.1.99]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.98...v0.1.99
+[0.1.98]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.97...v0.1.98
+[0.1.97]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.96...v0.1.97
+[0.1.96]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.95...v0.1.96
+[0.1.95]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.94...v0.1.95
+[0.1.94]: https://github.com/bepaal78-jpg/visual-workbench/releases/tag/v0.1.94

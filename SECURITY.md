@@ -20,3 +20,12 @@ Visual Workbench runs locally. Areas of particular interest:
 - preview webviews and how they load project URLs
 - the SSH remote-project mirror
 - the self-updater and how it verifies downloads
+
+## Trust model
+
+- **Projects run their own commands.** Opening a folder starts its dev server: the command from
+  `.workbench.json`, or the detected `npm run dev`-style script. Only open folders you trust, the same
+  as running `npm run dev` yourself. Turn off *Start dev server on open* in Settings to start it by
+  hand.
+- **The local RPC server** listens on `127.0.0.1` and requires the token in `~/.t3-workbench/rpc-token`.
+  On an SSH server, the MCP tunnel uses that server's own token file, which only your server user can read.

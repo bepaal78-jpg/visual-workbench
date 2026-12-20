@@ -68,7 +68,7 @@ function sha256(buf: Buffer): string {
 }
 
 const REMOTE_INSTALL_PY = String.raw`
-import base64, hashlib, json, os, shutil, sys
+import base64, hashlib, json, os, secrets, shutil, sys
 DATA = '__WB_DATA__'
 want = sys.argv[1]
 name = sys.argv[2]
@@ -92,6 +92,21 @@ if sha(dest) != want:
         f.write(base64.b64decode(DATA))
     os.replace(dest + '.tmp', dest)
     out['uploaded'] = True
+# Access token for the Workbench RPC behind the tunnel: only this server user can read it.
+tok_path = os.path.join(dest_dir, 'rpc-token')
+try:
+    with open(tok_path) as f: tok = f.read().strip()
+except OSError:
+    tok = ''
+if len(tok) < 32:
+    os.makedirs(dest_dir, exist_ok=True)
+    tok = secrets.token_hex(32)
+    fd = os.open(tok_path + '.tmp', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.write(fd, tok.encode()); os.close(fd)
+    os.replace(tok_path + '.tmp', tok_path)
+try: os.chmod(tok_path, 0o600)
+except OSError: pass
+out['token'] = tok
 node = shutil.which('node') or next((p for p in ('/usr/bin/node', '/usr/local/bin/node') if os.path.exists(p)), None)
 out['node'] = node
 def done(state):
@@ -271,6 +286,8 @@ export interface McpConnectOptions {
   execPath: string;
   listEnvironments: () => Promise<SshEnvironment[]>;
   log: (...a: unknown[]) => void;
+  /** The server's RPC token (read/created during install): the Workbench must accept it. */
+  onRemoteToken?: (environmentId: string, token: string) => void;
 }
 
 export class McpConnector {
@@ -313,6 +330,15 @@ export class McpConnector {
       tunnel: t.status,
       detail: t.detail || undefined,
     }));
+  }
+
+  /** The local RPC server moved: re-open every reverse tunnel to the new port. */
+  setRpcPort(port: number): void {
+    if (port === this.opts.rpcPort) return;
+    this.opts.rpcPort = port;
+    for (const t of this.tunnels.values()) t.stop();
+    this.tunnels.clear();
+    if (this.bundle && !this.disposed) void this.syncEnvironments();
   }
 
   dispose(): void {
@@ -380,6 +406,7 @@ export class McpConnector {
         const script = REMOTE_INSTALL_PY.replace("'__WB_DATA__'", `'${bundle.data.toString('base64')}'`);
         out = JSON.parse((await runRemotePython(env, script, args, 120_000)).trim().split(/\r?\n/).pop() ?? '{}') as Json;
       }
+      if (typeof out['token'] === 'string') this.opts.onRemoteToken?.(env.environmentId, out['token']);
       const state = String(out['settings'] ?? 'unknown');
       this.installed.set(env.environmentId, state);
       this.opts.log(`mcp on ${env.label}: ${out['uploaded'] ? 'bundle uploaded, ' : ''}settings ${state}`);

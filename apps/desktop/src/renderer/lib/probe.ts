@@ -162,23 +162,20 @@ export function buildPresenceScript(items: PresenceItem[]): string {
     if (!hit) return true;
     return hit === el || el.contains(hit) || (hit.contains(el) && hit !== doc.body && hit !== doc.documentElement);
   };
-  const near = (el, b, ox, oy) => {
-    if (!b) return false;
-    const r = el.getBoundingClientRect();
-    return Math.abs((r.left + ox) - b.x) < 24 && Math.abs((r.top + oy) - b.y) < 24 && Math.abs(r.width - b.width) < 48 && Math.abs(r.height - b.height) < 24;
-  };
+  // Same text = same element. Long texts may change at the end (an edit in progress), short ones must match.
   const textOk = (el, want) => {
-    if (!want) return true;
     const t = norm(el.innerText || el.textContent);
     if (!t) return false;
-    return t === want || t.includes(want.slice(0, 20)) || want.includes(t.slice(0, 20));
+    if (t === want) return true;
+    return want.length >= 30 && t.length >= 30 && t.slice(0, 30) === want.slice(0, 30);
   };
   const out = [];
   for (const it of items) {
     let found;
-    try { found = queryDeep(it.selector); } catch (e) { out.push({ id: it.id }); continue; }
+    try { found = queryDeep(it.selector); } catch (e) { continue; }
     for (const el of found.els) {
-      if (shown(el, found.doc, found.ox, found.oy) && (textOk(el, it.text) || near(el, it.box, found.ox, found.oy))) {
+      // With text, the text decides: a look-alike element at the same spot on a similar view is not it.
+      if (shown(el, found.doc, found.ox, found.oy) && (!it.text || textOk(el, it.text))) {
         const r = el.getBoundingClientRect();
         out.push({ id: it.id, x: r.left + found.ox, y: r.top + found.oy, width: r.width, height: r.height, vw: innerWidth, vh: innerHeight });
         break;

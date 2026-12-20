@@ -498,17 +498,23 @@ describe('DevServerManager reliability & speed', () => {
     try {
       const dir = tempProject({});
       const manager = new DevServerManager({ enableFileWatcher: false });
+      // Windows: process start + port lookup are much slower – the probe must still beat the log fallback.
+      const limit = process.platform === 'win32' ? 10000 : 2000;
       const t0 = Date.now();
-      await manager.start({
-        projectPath: dir,
-        framework: 'web-generic',
-        desktopUrl: `http://127.0.0.1:${port}/`,
-        command: `"${process.execPath}" -e "setInterval(()=>{},1000)"`,
-      });
-      await waitFor(() => manager.getState().status === 'running', 3000, 'fast ready probe');
-      assert.ok(Date.now() - t0 < 2000, `expected fast probe (<2000ms), got ${Date.now() - t0}ms`);
-      await manager.stop();
+      try {
+        await manager.start({
+          projectPath: dir,
+          framework: 'web-generic',
+          desktopUrl: `http://127.0.0.1:${port}/`,
+          command: `"${process.execPath}" -e "setInterval(()=>{},1000)"`,
+        });
+        await waitFor(() => manager.getState().status === 'running', limit + 1000, 'fast ready probe');
+        assert.ok(Date.now() - t0 < limit, `expected fast probe (<${limit}ms), got ${Date.now() - t0}ms`);
+      } finally {
+        await manager.stop();
+      }
     } finally {
+      server.closeAllConnections?.();
       server.close();
     }
   });

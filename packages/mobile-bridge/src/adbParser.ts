@@ -47,10 +47,15 @@ export function parseWmSizeOutput(output: string): { width: number; height: numb
   return override ?? physical;
 }
 
+/** Out-of-range code points (a broken or hostile dump) stay as written instead of throwing. */
+function codePoint(cp: number, raw: string): string {
+  return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : raw;
+}
+
 export function decodeXmlEntities(value: string): string {
   return value
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (m, hex: string) => codePoint(parseInt(hex, 16), m))
+    .replace(/&#(\d+);/g, (m, dec: string) => codePoint(parseInt(dec, 10), m))
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')

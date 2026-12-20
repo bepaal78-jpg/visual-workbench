@@ -149,7 +149,7 @@ export function buildChildEnv(extra?: Record<string, string | undefined>, freshW
 export function killProcessTree(pid: number, platform: NodeJS.Platform = process.platform): Promise<void> {
   return new Promise((resolve) => {
     if (platform === 'win32') {
-      execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true }, () => resolve());
+      execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, timeout: 10000 }, () => resolve());
       return;
     }
     try {
@@ -542,7 +542,9 @@ export class DevServerManager extends EventEmitter<DevServerManagerEvents> {
       case 'restart': {
         this.pushLog('system', '↻ Manueller Reload (Prozess-Neustart)');
         await this.restart();
-        this.beginReload('restart');
+        // Already up again (fast start): done now; otherwise markReady() completes it.
+        if (this.state.status === 'running') this.completeReload('restart');
+        else this.beginReload('restart');
         break;
       }
       case 'notify': {

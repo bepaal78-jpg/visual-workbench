@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { buildVersions, classifyName, detectBasePath, serveStatic, stemOf, type FolderFacts } from './versions.js';
@@ -104,6 +105,39 @@ describe('static version server', () => {
       assert.equal(detectBasePath(root), '');
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('does not follow a symlink/junction out of the version folder', async () => {
+    const base = mkdtempSync(path.join(os.tmpdir(), 'wb-sym-'));
+    try {
+      const root = path.join(base, 'v1');
+      const secret = path.join(base, 'secret');
+      mkdirSync(root);
+      mkdirSync(secret);
+      writeFileSync(path.join(root, 'index.html'), 'hi');
+      writeFileSync(path.join(secret, 'key.txt'), 'TOP_SECRET');
+      symlinkSync(secret, path.join(root, 'leak'), 'junction');
+      const s = await serveStatic(root);
+      try {
+        // Fresh sockets (no fetch keep-alive pool): the fixed port was just used by the test above.
+        const get = (p: string): Promise<{ status: number; body: string }> =>
+          new Promise((resolve, reject) => {
+            http
+              .get({ host: '127.0.0.1', port: s.port, path: p, agent: false }, (res) => {
+                let body = '';
+                res.on('data', (c: Buffer) => (body += c.toString()));
+                res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
+              })
+              .on('error', reject);
+          });
+        assert.equal((await get('/leak/key.txt')).status, 403);
+        assert.deepEqual(await get('/'), { status: 200, body: 'hi' });
+      } finally {
+        s.close();
+      }
+    } finally {
+      rmSync(base, { recursive: true, force: true });
     }
   });
 });

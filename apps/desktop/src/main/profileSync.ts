@@ -683,6 +683,7 @@ export class ProfileSync {
         this.saveCursor();
       }
 
+      const wasDirty = { push: this.pushWanted, active: this.activeSessionDirty, meta: this.metaDirty };
       this.pushWanted = false;
       this.activeSessionDirty = false;
       this.metaDirty = false;
@@ -697,10 +698,15 @@ export class ProfileSync {
           ...(writeWhiteboardAi && curKey ? { whiteboardAi: writeWhiteboardAi } : {}),
           ...(writeMeta ? { versionMeta: writeMeta } : {}),
         });
-        await new Promise<void>((resolve, reject) => {
-          const child = runRemotePythonWithStdin(env, WRITE_PY, payload, 15_000);
-          child.then(resolve, reject);
-        });
+        try {
+          await runRemotePythonWithStdin(env, WRITE_PY, payload, 15_000);
+        } catch (e) {
+          // Not written: keep the changes pending for the next round (unless new ones came in meanwhile).
+          this.pushWanted ||= wasDirty.push;
+          this.activeSessionDirty ||= wasDirty.active;
+          this.metaDirty ||= wasDirty.meta;
+          throw e;
+        }
       }
 
       const mtOut = (await runRemotePython(env, STAT_PY, [curKey, curWkey], 10_000)).trim();

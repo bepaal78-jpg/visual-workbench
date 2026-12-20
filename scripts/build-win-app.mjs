@@ -62,6 +62,9 @@ const mcpBundle = path.join(rootDir, 'packages', 'mcp-server', 'dist', 'workbenc
 if (!existsSync(mcpBundle)) throw new Error(`MCP-Bundle fehlt: ${mcpBundle}`);
 mkdirSync(path.join(appOutDir, 'mcp'), { recursive: true });
 cpSync(mcpBundle, path.join(appOutDir, 'mcp', 'workbench-mcp.mjs'));
+// License texts travel with the build (Apache-2.0 requires the scrcpy server's license next to it).
+for (const f of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) cpSync(path.join(rootDir, f), path.join(appOutDir, f));
+cpSync(path.join(rootDir, 'licenses'), path.join(appOutDir, 'licenses'), { recursive: true });
 
 const pkgJson = {
   name: 'visual-workbench',

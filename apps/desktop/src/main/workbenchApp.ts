@@ -23,6 +23,7 @@ import type { RemoteMirror as RemoteMirrorType, RemoteThreadInfo } from './remot
 import type { SshEnvironment } from './t3Environments.js';
 import type { HandoffImage } from './chatHandoff.js';
 import type { AdbCommandAction, AddAnnotationInput, AnnotationPatch, ChatEvent, DetachablePanel, OpenVersionResult, ProjectVersionList, VersionView as VersionViewState, WorkbenchUiContext, SendChatPayload, WorkbenchConfigPatch } from '../preload/api.js';
+import { RpcTokens } from './rpcToken.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(here, '..', '..');
@@ -53,7 +54,8 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
   app.setName('Visual Workbench');
   // Installs from before the rename keep their settings, projects and updates in the old folder.
   const legacyUserData = path.join(app.getPath('appData'), 'T3 Visual Workbench');
-  if (existsSync(legacyUserData)) app.setPath('userData', legacyUserData);
+  // An explicit --user-data-dir (tests, second profile) always wins.
+  if (!app.commandLine.hasSwitch('user-data-dir') && existsSync(legacyUserData)) app.setPath('userData', legacyUserData);
   // Low-footprint Chromium profile: cap renderer processes, caches and spare/BFCache memory.
   app.commandLine.appendSwitch('renderer-process-limit', '4');
   app.commandLine.appendSwitch('disk-cache-size', String(64 * 1024 * 1024));
@@ -351,8 +353,15 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
   // old/default origin would show a foreign app – move it to the real one, keeping the route.
   const oldDevOrigins = new Set<string>();
   let lastDevOrigin = '';
+  let lastDevProject = '';
   const followPending = { desktop: '', mobile: '' };
   store.on('changed', (snap) => {
+    // Another project: its old ports are not "moved" – the user may run other apps there.
+    if (snap.config.projectPath !== lastDevProject) {
+      lastDevProject = snap.config.projectPath;
+      oldDevOrigins.clear();
+      lastDevOrigin = '';
+    }
     const originOf = (u: string | null | undefined): string => {
       try {
         return u ? new URL(u).origin : '';
@@ -461,10 +470,12 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     waitForReload: (timeoutMs) => dev.waitForReload(timeoutMs ?? 5000),
   };
 
+  const rpcTokens = new RpcTokens();
   let rpc = new WorkbenchRpcServer(rpcApi, {
     port: Number(process.env['WORKBENCH_RPC_PORT']) || store.getConfig().t3Code.mcpPort || DEFAULT_WORKBENCH_RPC_PORT,
     onRequest: markMcpActivity,
     log,
+    tokens: () => rpcTokens.all(),
   });
 
   const t3 = new T3Bridge({
@@ -607,6 +618,7 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     const nextLoaded = new Set<string>();
     const nextGroups = new Map<string, string>();
     let groupsKnown = false;
+    let someOffline = false;
     await Promise.all(
       envs.map(async (env) => {
         try {
@@ -631,13 +643,15 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
         } catch (err) {
           // Server unreachable: keep its last known projects.
           log(`remote projects of ${env.label} unavailable:`, (err as Error).message);
+          someOffline = true;
           next.push(...remoteEntries.filter((e) => e.remoteEnvironmentId === env.environmentId && !e.id.startsWith('wbs:')));
         }
       }),
     );
     if (groupsKnown) {
       const before = JSON.stringify([...groupOf]);
-      groupOf = nextGroups;
+      // A server is offline: its groups are not in this answer – keep the known ones (groups carry no server id).
+      groupOf = someOffline ? new Map([...groupOf, ...nextGroups]) : nextGroups;
       if (JSON.stringify([...groupOf]) !== before) {
         log(`project groups: ${[...groupOf].map(([m, p]) => `${m} -> ${p}`).join(', ') || 'none'}`);
         try {
@@ -1457,13 +1471,16 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     ) {
       const nextPort = after.t3Code.mcpPort;
       await rpc.stop();
-      const nextRpc = new WorkbenchRpcServer(rpcApi, { port: nextPort, onRequest: markMcpActivity, log });
+      const nextRpc = new WorkbenchRpcServer(rpcApi, { port: nextPort, onRequest: markMcpActivity, log, tokens: () => rpcTokens.all() });
       try {
         await nextRpc.start();
         rpc = nextRpc;
+        mcpConnector.setRpcPort(nextPort);
       } catch (err) {
         log('RPC port switch failed:', (err as Error).message);
         await rpc.start().catch(() => undefined);
+        // Keep the setting in line with the port that is really listening.
+        store.updateConfig({ t3Code: { ...after.t3Code, mcpPort: before.t3Code.mcpPort } });
       }
     }
     return store.getSnapshot();
@@ -1584,7 +1601,9 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
   };
   const finishAdbConnect = async (address: string, prefix: string, fallbackOut?: string): Promise<DeployResult> => {
     const devices = await refreshAdb().catch(() => []);
-    const dev = devices.find((d) => d.serial === address && d.state === 'device') ?? devices.find((d) => d.state === 'device');
+    const dev = devices.find((d) => d.serial === address && d.state === 'device') ??
+      // mDNS pairing names the device "adb-…._adb-tls-connect._tcp" – never fall back to a USB phone.
+      devices.find((d) => d.state === 'device' && (d.serial.includes(':') || d.serial.includes('._adb')));
     if (dev) {
       store.setActiveAdbSerial(dev.serial);
       saveLastAdb(address, dev.serial, dev.model);
@@ -2720,7 +2739,8 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
   const rendererIndex = path.join(appRoot, 'dist', 'index.html');
   const iconFile = path.join(appRoot, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
   const appIcon = existsSync(iconFile) ? nativeImage.createFromPath(iconFile) : undefined;
-  if (process.platform === 'win32') {
+  // A separate profile (--user-data-dir) must not rewrite the real Desktop/Start menu shortcuts.
+  if (process.platform === 'win32' && !app.commandLine.hasSwitch('user-data-dir')) {
     // Run off the startup critical path so disk I/O / shortcut updates can never stall window boot.
     setTimeout(() => {
       try {
@@ -2972,6 +2992,7 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     execPath: process.execPath,
     listEnvironments: () => listSshEnvironments(),
     log,
+    onRemoteToken: (_id, token) => rpcTokens.add(token),
   });
 
   // Self-update from the user's server (see updater.ts / boot.mjs).
