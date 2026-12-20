@@ -50,7 +50,13 @@ It works with any web stack the dev-server manager can detect (Vite, Next.js, El
 - **Settings and hotkeys** with search, live key capture and conflict detection.
 - **English and German UI.** English is the default; switch in Settings.
 
-## Quick start
+## Download
+
+**Windows (x64):** get `Visual-Workbench-<version>-win-x64.zip` from the [latest release](https://github.com/bepaal78-jpg/visual-workbench/releases/latest), unzip it anywhere and run `Visual Workbench.exe`. No installer, no admin rights needed. The build is not code-signed yet, so Windows SmartScreen may ask once: choose *More info* → *Run anyway*.
+
+On Linux and macOS, run it from source (below).
+
+## Run from source
 
 You need **Node.js 20 or newer** (22 recommended).
 

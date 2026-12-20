@@ -9,7 +9,8 @@ const rcedit = typeof rceditMod === 'function' ? rceditMod : (rceditMod.rcedit ?
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const desktopDir = path.join(rootDir, 'apps', 'desktop');
-const electronDist = path.join(rootDir, 'node_modules', 'electron', 'dist');
+// WB_ELECTRON_DIST: an unpacked electron-vX-win32-x64.zip, for building the Windows app on Linux/macOS.
+const electronDist = process.env.WB_ELECTRON_DIST || path.join(rootDir, 'node_modules', 'electron', 'dist');
 // `--app-only <dir>`: only assemble the app code (what self-updates ship) into <dir>; dist-app stays untouched.
 const appOnlyIdx = process.argv.indexOf('--app-only');
 const appOnlyDir = appOnlyIdx >= 0 ? path.resolve(process.argv[appOnlyIdx + 1] ?? '') : null;
@@ -92,8 +93,10 @@ for (const pkgName of ['core', 'adapters', 'mobile-bridge']) {
       const from = path.join(koffiSrc, entry);
       if (existsSync(from)) cpSync(from, path.join(nm, 'koffi', entry), { recursive: true });
     }
-    const bin = path.join(rootDir, 'node_modules', '@koromix', 'koffi-win32-x64');
-    if (existsSync(bin)) cpSync(bin, path.join(nm, '@koromix', 'koffi-win32-x64'), { recursive: true });
+    const bin = [process.env.WB_KOFFI_WIN_DIR, path.join(rootDir, 'node_modules', '@koromix', 'koffi-win32-x64')].find(
+      (p) => p && existsSync(path.join(p, 'package.json')),
+    );
+    if (bin) cpSync(bin, path.join(nm, '@koromix', 'koffi-win32-x64'), { recursive: true });
     else console.warn('koffi-win32-x64 fehlt – native Fenster-Einbettung ist in diesem Build aus.');
   } else {
     console.warn('koffi fehlt – native Fenster-Einbettung ist in diesem Build aus.');
