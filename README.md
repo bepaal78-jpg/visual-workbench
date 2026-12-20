@@ -52,7 +52,7 @@ It works with any web stack the dev-server manager can detect (Vite, Next.js, El
 
 ## Download
 
-**Windows (x64):** get `Visual-Workbench-<version>-win-x64.zip` from the [latest release](https://github.com/bepaal78-jpg/visual-workbench/releases/latest), unzip it anywhere and run `Visual Workbench.exe`. No installer, no admin rights needed. The build is not code-signed yet, so Windows SmartScreen may ask once: choose *More info* → *Run anyway*.
+**Windows (x64):** download `Visual-Workbench-Setup-<version>.exe` from the [latest release](https://github.com/bepaal78-jpg/visual-workbench/releases/latest) and run it. It installs for your user only, so you don't need admin rights. It adds Start menu and desktop shortcuts, and you can remove it under *Apps* in Windows Settings. The build isn't code-signed yet, so Windows SmartScreen may ask once: choose *More info*, then *Run anyway*. Prefer no installer? Unzip `Visual-Workbench-<version>-win-x64.zip` and run `Visual Workbench.exe`.
 
 On Linux and macOS, run it from source (below).
 
