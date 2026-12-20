@@ -37,7 +37,7 @@
     "dev:electron": "tsc -p tsconfig.electron.json --watch",
     "dev": "concurrently -k \"npm run dev:renderer\" \"wait-on http://localhost:5173 && tsc -p tsconfig.electron.json && electron .\"",
     "build:renderer": "vite build",
-    "build:electron": "tsc -p tsconfig.electron.json && node -e \"const fs=require('fs');fs.mkdirSync('dist-electron/preload',{recursive:true});fs.copyFileSync('src/preload/package.json','dist-electron/preload/package.json');\"",
+    "build:electron": "node -e \"require('fs').rmSync('dist-electron',{recursive:true,force:true})\" && tsc -p tsconfig.electron.json && node -e \"const fs=require('fs');fs.mkdirSync('dist-electron/preload',{recursive:true});fs.copyFileSync('src/preload/package.json','dist-electron/preload/package.json');\"",
     "build": "npm run build:electron && npm run build:renderer",
     "typecheck": "tsc -p tsconfig.electron.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
     "test": "tsc -p tsconfig.electron.json && node --test dist-electron/main/*.test.js"
