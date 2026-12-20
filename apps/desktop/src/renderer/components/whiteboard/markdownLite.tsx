@@ -3,7 +3,7 @@ import { Fragment, type ReactNode } from 'react';
 /** Inline: [label](url), bare https:// URLs, **bold**, *italic*, `code`, ~~strike~~. */
 function inline(text: string, keyBase: string): ReactNode[] {
   const out: ReactNode[] = [];
-  const re = /(\[[^\]]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>"')]+|\*\*[^*]+\*\*|`[^`]+`|~~[^~]+~~|\*[^*\s][^*]*\*)/g;
+  const re = /(\[[^\]]+\]\(https?:\/\/(?:[^\s()]|\([^\s()]*\))+\)|https?:\/\/[^\s<>"')]+|\*\*[^*]+\*\*|`[^`]+`|~~[^~]+~~|\*[^*\s][^*]*\*)/g;
   let last = 0;
   let m: RegExpExecArray | null;
   let i = 0;
@@ -12,7 +12,7 @@ function inline(text: string, keyBase: string): ReactNode[] {
     const t = m[0];
     const k = `${keyBase}-${i++}`;
     if (t.startsWith('[')) {
-      const md = /^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/.exec(t);
+      const md = /^\[([^\]]+)\]\((https?:\/\/\S+)\)$/.exec(t);
       if (md) {
         out.push(
           <a
@@ -56,7 +56,12 @@ function inline(text: string, keyBase: string): ReactNode[] {
 
 const isTableRow = (l: string): boolean => /^\s*\|.*\|\s*$/.test(l);
 const isTableSep = (l: string): boolean => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l);
-const cells = (l: string): string[] => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+const cells = (l: string): string[] =>
+  l
+    .trim()
+    .replace(/^\||(?<!\\)\|$/g, '')
+    .split(/(?<!\\)\|/)
+    .map((c) => c.trim().replace(/\\\|/g, '|'));
 
 /**
  * Markdown-lite for whiteboard cards: headings, bullets, numbered lists, [ ] / [x] tasks, tables,
@@ -74,7 +79,8 @@ export function MarkdownLite({ text, onToggleTask }: { text: string; onToggleTas
       let j = i + 2;
       while (j < lines.length && isTableRow(lines[j]!)) rows.push(cells(lines[j++]!));
       blocks.push(
-        <table key={key} className="my-1 w-full border-collapse text-[0.92em]">
+        <div key={key} className="my-1 max-w-full overflow-x-auto">
+        <table className="w-full border-collapse text-[0.92em]">
           <thead>
             <tr>
               {head.map((c, ci) => (
@@ -95,7 +101,8 @@ export function MarkdownLite({ text, onToggleTask }: { text: string; onToggleTas
               </tr>
             ))}
           </tbody>
-        </table>,
+        </table>
+        </div>,
       );
       i = j - 1;
       continue;

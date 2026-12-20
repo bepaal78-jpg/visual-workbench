@@ -367,6 +367,12 @@ export class DevServerManager extends EventEmitter<DevServerManagerEvents> {
     const isWin = this.opts.platform === 'win32';
     const freshWinPath = isWin ? await freshWindowsPathAsync() : null;
     if (epoch !== this.startEpoch) return this.getState();
+    if (isWin && spawnCwd.length >= 248) {
+      const msg = `Projektpfad ist zu lang für Windows (${spawnCwd.length} Zeichen, max. 247). Bitte den Ordner näher ans Laufwerk verschieben.`;
+      this.pushLog('system', msg, true);
+      this.setState({ status: 'error', errorMessage: msg });
+      return this.getState();
+    }
     let child: ChildProcess;
     try {
       const fresh = this.freshStart;
@@ -396,9 +402,9 @@ export class DevServerManager extends EventEmitter<DevServerManagerEvents> {
     child.stderr?.setEncoding('utf8');
     child.stdout?.on('data', (chunk: string) => this.onChunk('stdout', chunk));
     child.stderr?.on('data', (chunk: string) => this.onChunk('stderr', chunk));
-    child.stdin?.on('error', () => {
-      /* EPIPE after exit – ignore */
-    });
+    // Pipe errors (EPIPE/ENOTCONN, e.g. when Windows refuses an over-long cwd) must never crash the app:
+    // the child's own 'error'/'exit' events report the failure.
+    for (const s of [child.stdin, child.stdout, child.stderr]) s?.on('error', () => {});
 
     this.exitPromise = new Promise<void>((resolve) => {
       let done = false;

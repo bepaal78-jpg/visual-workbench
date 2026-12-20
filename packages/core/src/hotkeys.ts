@@ -283,7 +283,7 @@ export function hasHotkeyModifier(combo: string): boolean {
 const DISPLAY_KEY_LABELS: Record<string, string> = {
   Ctrl: 'Strg',
   Alt: 'Alt',
-  Shift: 'Shift',
+  Shift: 'Umschalt',
   Escape: 'Esc',
   Enter: 'Enter',
   Space: 'Space',

@@ -160,6 +160,54 @@ export interface KnownProjectEntry {
   remotePath?: string;
 }
 
+/** An SSH server the Workbench can open projects on. */
+export interface WorkbenchServer {
+  id: string;
+  label: string;
+  host: string;
+  user: string;
+  port: number;
+  /** Private key file on this computer; empty = ssh defaults (~/.ssh/id_*, agent). */
+  identityFile?: string;
+  /** Folders opened on this server (most recent first). */
+  folders?: string[];
+  /** workbench = added in the Workbench (editable); t3 = from T3 Code's connections (read-only). */
+  source: 'workbench' | 't3';
+}
+
+export interface WorkbenchServerInput {
+  id?: string;
+  label?: string;
+  host: string;
+  user?: string;
+  port?: number;
+  identityFile?: string;
+}
+
+export interface ServerTestResult {
+  ok: boolean;
+  /** Short German sentence: what works or what is wrong. */
+  detail: string;
+  home?: string;
+  /** python3 is needed on the server to mirror projects. */
+  python?: boolean;
+}
+
+/** Main → renderer: open the server folder dialog in `path` (e.g. a workspace with many repos). */
+export interface ServerPickFolderRequest {
+  serverId: string;
+  path: string;
+  /** Why (shown above the folder list). */
+  note?: string;
+}
+
+export interface ServerDirListing {
+  ok: boolean;
+  path: string;
+  dirs: string[];
+  detail?: string;
+}
+
 export interface DetectedAppTarget {
   id: string;
   name: string;

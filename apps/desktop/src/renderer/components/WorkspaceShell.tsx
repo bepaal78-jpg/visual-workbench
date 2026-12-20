@@ -15,6 +15,7 @@ import {
   type SurfaceType,
 } from '@visual-workbench/core';
 import { useWorkbenchState } from '../state/WorkbenchContext';
+import { useHotkeyLabel, withHotkey } from '../hooks/useHotkeyLabel';
 import { usePersistentState } from '../hooks/usePersistentState';
 import { cn, isTypingTarget } from '../lib/format';
 import { publishPanelVisibility, usePanelVisibility, type PanelKey } from '../state/panelVisibility';
@@ -302,11 +303,12 @@ function WhiteboardLayout({
 function DrawerReopenPill({ onClick }: { onClick: () => void }) {
   const { state } = useWorkbenchState();
   const open = state.annotations.filter((a) => a.status !== 'resolved').length;
+  const keys = useHotkeyLabel('toggleBottomPanel');
   return (
     <button
       type="button"
       onClick={onClick}
-      title="Leiste einblenden (Strg+J)"
+      title={withHotkey('Leiste einblenden', keys)}
       className="wb-dropdown-glass absolute bottom-3 left-1/2 z-30 inline-flex h-8 -translate-x-1/2 items-center gap-2 rounded-[10px] px-3 text-[12px] font-medium text-fg transition-colors active:scale-[0.97] hover:bg-white/[0.12]"
     >
       <ChevronUp size={13} className="text-accent-ink" />
@@ -317,11 +319,12 @@ function DrawerReopenPill({ onClick }: { onClick: () => void }) {
 }
 
 function ChatRail({ onClick }: { onClick: () => void }) {
+  const keys = useHotkeyLabel('focusChat');
   return (
     <button
       type="button"
       onClick={onClick}
-      title="Chat einblenden (Strg+1)"
+      title={withHotkey('Chat einblenden', keys)}
       className="wb-card mr-1.5 flex h-full w-9 shrink-0 flex-col items-center gap-2 pt-2.5 text-muted hover:text-fg"
     >
       <PanelLeftOpen size={14} />

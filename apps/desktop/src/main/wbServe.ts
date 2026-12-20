@@ -113,7 +113,7 @@ function main(): void {
       const child = spawn(cmd, { cwd, shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       let errText = '';
       child.stdout.on('data', () => undefined);
-      child.stderr.on('data', (d: Buffer) => (errText += d.toString()));
+      child.stderr.on('data', (d: Buffer) => (errText = (errText + d.toString()).slice(-4000)));
       child.once('error', (err) => {
         console.log(`ERROR in build: ${err.message}`);
         resolve(false);
@@ -127,7 +127,13 @@ function main(): void {
     });
 
   const server = http.createServer((req, res) => {
-    const url = new URL(req.url ?? '/', 'http://localhost');
+    let url: URL;
+    try {
+      url = new URL(req.url ?? '/', 'http://localhost');
+    } catch {
+      res.writeHead(400).end();
+      return;
+    }
     if (url.pathname === '/__wb/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
       res.write(': connected\n\n');
@@ -157,12 +163,22 @@ function main(): void {
     }
     const type = MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
     const headers = { 'Content-Type': type, 'Cache-Control': 'no-store' };
-    if (type.startsWith('text/html')) {
+    let size = 0;
+    try {
+      size = statSync(file).size;
+    } catch {
+      /* stream error below answers */
+    }
+    // Only small pages get the reload script; big HTML files stream unchanged instead of filling RAM.
+    if (type.startsWith('text/html') && size <= 8 * 1024 * 1024) {
       const chunks: Buffer[] = [];
       createReadStream(file)
         .on('data', (c) => chunks.push(c as Buffer))
         .on('end', () => res.writeHead(200, headers).end(injectReload(Buffer.concat(chunks).toString('utf8'))))
-        .on('error', () => res.writeHead(500).end());
+        .on('error', () => {
+          if (!res.headersSent) res.writeHead(500);
+          res.end();
+        });
       return;
     }
     res.writeHead(200, headers);

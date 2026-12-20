@@ -17,7 +17,7 @@
   --color-line-strong: rgb(255 255 255 / 0.18); /* --input */
   --color-fg: #f1f3f7; /* --foreground */
   --color-muted: #a3a3a3; /* --muted-foreground */
-  --color-faint: #737373; /* neutral-500 */
+  --color-faint: #8a8f98; /* neutral-500 */
   --color-accent: oklch(57.1% 0.21 264); /* --primary */
   --color-accent-strong: oklch(52% 0.22 264);
   --color-accent-ink: oklch(74% 0.14 262); /* links, active nav text on dark */
@@ -455,4 +455,26 @@
 @media (prefers-reduced-motion: reduce) {
   .wb-t3-island-dim,
   .wb-t3-island-view { transition: none !important; }
+}
+
+/* Range sliders in the dark UI (instead of Chromium's bright default). */
+input[type='range'] {
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.12);
+  outline: none;
+}
+input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--color-fg);
+  border: 2px solid var(--color-canvas);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.25);
+  cursor: pointer;
+}
+input[type='range']:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-accent) 65%, transparent);
 }

@@ -34,7 +34,8 @@ async function readJson<T>(p: string): Promise<T | null> {
   if (text == null) return null;
   try {
     // Tolerate a UTF-8 BOM (common on Windows).
-    return JSON.parse(text.replace(/^﻿/, '')) as T;
+    const parsed: unknown = JSON.parse(text.replace(/^﻿/, ''));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as T) : null;
   } catch {
     return null;
   }
@@ -68,8 +69,14 @@ export function runScriptCommand(pm: PackageManager, script: string): string {
   }
 }
 
+/** Only string entries of a package.json map; tolerates hand-edited files with numbers, arrays or null. */
+function stringMap(v: unknown): Record<string, string> {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+  return Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === 'string'));
+}
+
 function allDeps(pkg: PackageJson | null): Record<string, string> {
-  return { ...(pkg?.dependencies ?? {}), ...(pkg?.devDependencies ?? {}) };
+  return { ...stringMap(pkg?.dependencies), ...stringMap(pkg?.devDependencies) };
 }
 
 function hasDep(pkg: PackageJson | null, name: string | RegExp): boolean {
@@ -78,13 +85,13 @@ function hasDep(pkg: PackageJson | null, name: string | RegExp): boolean {
 }
 
 function pickScript(pkg: PackageJson | null, names: string[]): string | null {
-  for (const n of names) if (pkg?.scripts?.[n]) return n;
+  for (const n of names) if (typeof pkg?.scripts?.[n] === 'string' && pkg.scripts[n]) return n;
   return null;
 }
 
 /** Finds `--port 1234` / `-p 1234` / `PORT=1234` in a script string. */
 function portFromScript(script: string | undefined): number | null {
-  if (!script) return null;
+  if (typeof script !== 'string' || !script) return null;
   const m = script.match(/(?:--port[ =]|-p\s+|PORT=)(\d{2,5})/);
   return m ? Number(m[1]) : null;
 }
@@ -180,7 +187,7 @@ function result(
 async function detectSingleDir(projectPath: string): Promise<ProjectDetection> {
   const pm = await detectPackageManager(projectPath);
   const pkg = await readJson<PackageJson>(path.join(projectPath, 'package.json'));
-  const scripts = pkg?.scripts ?? {};
+  const scripts = stringMap(pkg?.scripts);
   const devScript = pickScript(pkg, ['dev', 'start', 'serve']);
 
   // --- Tauri -------------------------------------------------------------
@@ -382,7 +389,7 @@ export async function detectProjectTargets(projectPath: string): Promise<Detecte
     }
 
     // Also inspect additional dev scripts in package.json (e.g. dev:web, dev:admin, dev:mobile).
-    const scripts = pkg?.scripts ?? {};
+    const scripts = stringMap(pkg?.scripts);
     for (const [scriptName, scriptBody] of Object.entries(scripts)) {
       if (!EXTRA_DEV_SCRIPT_RE.test(scriptName)) continue;
       const cmd = runScriptCommand(det.packageManager, scriptName);

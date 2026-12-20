@@ -48,10 +48,13 @@ export const MIRROR_EXCLUDED_DIRS = [
 ];
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 
-export function sshBaseArgs(env: Pick<SshEnvironment, 'host' | 'user' | 'port' | 'hostKeyAlias'>): string[] {
+export function sshBaseArgs(env: Pick<SshEnvironment, 'host' | 'user' | 'port' | 'hostKeyAlias'> & { identityFile?: string }): string[] {
   return [
     ...(env.hostKeyAlias ? ['-o', `HostKeyAlias=${env.hostKeyAlias}`] : []),
+    ...(env.identityFile ? ['-o', 'IdentitiesOnly=yes', '-i', env.identityFile] : []),
     '-o', 'BatchMode=yes',
+    // First connection to a new server: trust its key once (a changed key is still refused).
+    '-o', 'StrictHostKeyChecking=accept-new',
     '-o', 'ConnectTimeout=10',
     '-o', 'ServerAliveInterval=20',
     '-o', 'ServerAliveCountMax=3',
@@ -531,7 +534,7 @@ export class RemoteMirror {
         this.setStatus({
           status: 'live',
           filesSynced: this.knownCount,
-          detail: `Live-Spiegel aktiv (${msg.n} Dateien, ${msg.sent} übertragen${msg.mode === 'poll' ? ', Polling' : ''})`,
+          detail: `Live-Spiegel aktiv (${msg.n === 1 ? '1 Datei' : `${msg.n} Dateien`}, ${msg.sent} übertragen${msg.mode === 'poll' ? ', Polling' : ''})`,
         });
         this.opts.log(`remote mirror live: ${env.label}:${remoteRoot} → ${this.opts.localRoot} (${msg.n} files, ${msg.sent} sent, ${msg.mode})`);
         this.readyOnce.resolve();

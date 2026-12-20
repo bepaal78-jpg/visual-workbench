@@ -26,6 +26,11 @@ import type {
   ChatTermEvent,
   ChatTermInfo,
   ChatToolDetection,
+  ServerDirListing,
+  ServerTestResult,
+  WorkbenchServer,
+  WorkbenchServerInput,
+  ServerPickFolderRequest,
 } from '@visual-workbench/core';
 import type { AiActivityView, ChatEvent, WhiteboardEvent, WhiteboardInfo, NativeDockBounds, NativeDockView, PerfSnapshot, T3EmbedState, T3SyncState, T3ThreadSummary } from '../../preload/api';
 
@@ -253,6 +258,13 @@ export interface WorkbenchApi {
   focusChatTerm?(id: string | null): Promise<void>;
   killChatTerm?(id: string): Promise<void>;
   onChatTerm?(cb: (event: ChatTermEvent) => void): () => void;
+  listServers?(): Promise<WorkbenchServer[]>;
+  saveServer?(input: WorkbenchServerInput): Promise<WorkbenchServer>;
+  removeServer?(id: string): Promise<void>;
+  testServer?(input: WorkbenchServerInput | string): Promise<ServerTestResult>;
+  listServerDirs?(id: string, dir: string): Promise<ServerDirListing>;
+  openServerFolder?(id: string, dir: string): Promise<{ ok: boolean; detail?: string }>;
+  onServerPickFolder?(cb: (req: ServerPickFolderRequest) => void): () => void;
 }
 
 export type { AiActivityView, AiActivityStepView, NativeDockBounds, NativeDockView, PerfSnapshot } from '../../preload/api';

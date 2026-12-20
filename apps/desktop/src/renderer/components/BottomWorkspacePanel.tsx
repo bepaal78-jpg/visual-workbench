@@ -9,6 +9,7 @@ import { QueueTab } from './bottom/QueueTab';
 import { DevServerTab } from './bottom/DevServerTab';
 import { SettingsTab } from './bottom/SettingsTab';
 import { AiStepsTab, AiStepsTabBadge } from './AiActivity';
+import { useHotkeyLabel, withHotkey } from '../hooks/useHotkeyLabel';
 
 interface BottomWorkspacePanelProps {
   onCollapse?: () => void;
@@ -23,6 +24,7 @@ const FULL_LABEL_WIDTH = 720;
 const SHORT_LABEL_WIDTH = 460;
 
 export function BottomWorkspacePanel({ onCollapse, onExpandRequest }: BottomWorkspacePanelProps) {
+  const hideKeys = useHotkeyLabel('toggleBottomPanel');
   const { state, logs, bottomTab, setBottomTab } = useWorkbenchState();
   const [sizeRef, size] = useElementSize<HTMLElement>();
   const openCount = state.annotations.filter((a) => a.status !== 'resolved').length;
@@ -75,6 +77,7 @@ export function BottomWorkspacePanel({ onCollapse, onExpandRequest }: BottomWork
     >
       <div
         role="tablist"
+        aria-label="Untere Leiste"
         className={cn(
           'flex h-11 shrink-0 items-center gap-1 px-2 select-none',
           !compact && 'border-b border-line',
@@ -111,7 +114,7 @@ export function BottomWorkspacePanel({ onCollapse, onExpandRequest }: BottomWork
 
         <div className={cn('flex shrink-0 items-center gap-1.5 pr-1', !compact && 'ml-auto')}>
           {onCollapse && (
-            <IconButton size="sm" label="Leiste ausblenden (Strg+J)" data-panel-eye="bottom" onClick={onCollapse}>
+            <IconButton size="sm" label={withHotkey('Leiste ausblenden', hideKeys)} data-panel-eye="bottom" onClick={onCollapse}>
               <EyeOff size={13} />
             </IconButton>
           )}
@@ -134,6 +137,7 @@ export function BottomWorkspacePanel({ onCollapse, onExpandRequest }: BottomWork
  * server lives in the header pill, so it isn't repeated here); everything else is one tab click away.
  */
 function CompactActions({ width }: { width: number }) {
+  const sendKeys = useHotkeyLabel('sendAnnotations');
   const { state, sendAnnotationsToOpenChat, t3Embed } = useWorkbenchState();
   const [sending, setSending] = useState(false);
   const selected = state.annotations.filter((a) => a.selectedForPrompt && a.status !== 'resolved');
@@ -162,7 +166,7 @@ function CompactActions({ width }: { width: number }) {
         disabled={!selected.length || sending}
         title={
           chatOpen
-            ? 'Alle ausgewählten Markierungen mit Kommentaren und Screenshots in den offenen Chat senden (Strg+Enter)'
+            ? withHotkey('Alle ausgewählten Markierungen mit Kommentaren und Screenshots in den offenen Chat senden', sendKeys)
             : 'Links zuerst den Chat öffnen, an den gesendet werden soll'
         }
         onClick={async () => {

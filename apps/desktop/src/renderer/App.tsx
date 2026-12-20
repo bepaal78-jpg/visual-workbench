@@ -6,6 +6,7 @@ import { HeaderBar } from './components/HeaderBar';
 import { WorkspaceShell } from './components/WorkspaceShell';
 import { SettingsModal, type SettingsPageId } from './components/SettingsModal';
 import { CommandPalette } from './components/CommandPalette';
+import { ServerOpenDialog } from './components/servers/ServerPanels';
 import { ChatPanel } from './components/ChatPanel';
 import { DesktopPreviewPanel } from './components/DesktopPreviewPanel';
 import { MobilePreviewPanel } from './components/MobilePreviewPanel';
@@ -92,6 +93,7 @@ function AppShell() {
         initialPage={settingsModal.page}
         onClose={() => setSettingsModal((prev) => ({ ...prev, open: false }))}
       />
+      <ServerOpenDialog />
     </div>
   );
 }
@@ -223,7 +225,7 @@ function GlobalShortcuts({
 function Toasts() {
   const { toasts, dismissToast } = useWorkbench();
   return (
-    <div className="pointer-events-none fixed right-3 bottom-3 z-[100] flex w-80 flex-col gap-2">
+    <div className="pointer-events-none fixed top-14 right-3 z-[100] flex w-80 flex-col gap-2">
       {toasts.map((t) => (
         <ToastItem key={t.id} id={t.id} tone={t.tone} text={t.text} onDismiss={dismissToast} />
       ))}

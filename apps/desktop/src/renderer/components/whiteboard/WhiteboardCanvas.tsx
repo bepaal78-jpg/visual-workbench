@@ -927,7 +927,14 @@ export function WhiteboardCanvas() {
       setEditingEdge(edgeEl.dataset.wbEdge!);
       return;
     }
-    const nodeEl = target.closest<HTMLElement>('[data-wb-node]');
+    // Pointer capture can retarget the dblclick to the canvas: hit-test the real point too.
+    const nodeEl =
+      target.closest<HTMLElement>('[data-wb-node]') ??
+      document
+        .elementsFromPoint(e.clientX, e.clientY)
+        .map((el) => (el as HTMLElement).closest<HTMLElement>('[data-wb-node]'))
+        .find((el): el is HTMLElement => !!el) ??
+      null;
     if (nodeEl) {
       setEditing({ id: nodeEl.dataset.wbNode!, isNew: false });
       return;
@@ -1802,12 +1809,22 @@ function NodeView({
 
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-black/40">
           {node.type === 'image' && safeUrl && (
-            <img
-              src={safeUrl}
-              alt={node.title || node.text || 'Whiteboard-Bild'}
-              draggable={false}
-              className="min-h-0 w-full flex-1 object-contain bg-black/30"
-            />
+            <>
+              <img
+                src={safeUrl}
+                alt={node.title || node.text || 'Whiteboard-Bild'}
+                draggable={false}
+                className="min-h-0 w-full flex-1 object-contain bg-black/30"
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                  e.currentTarget.nextElementSibling?.removeAttribute('hidden');
+                }}
+              />
+              <div hidden className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1.5 p-3 text-center text-[11.5px] text-muted">
+                <ImageIcon size={18} className="opacity-60" />
+                Bild konnte nicht geladen werden
+              </div>
+            </>
           )}
 
           {node.type === 'video' && videoInfo && (
@@ -1874,10 +1891,16 @@ function NodeView({
                   )}
                 </div>
                 {node.title && <div className="truncate text-[13px] font-semibold text-fg">{node.title}</div>}
-                {node.text && !editing && (
-                  <div className="min-h-0 overflow-hidden text-[12px] leading-snug text-muted">
-                    <MarkdownLite text={node.text} onToggleTask={onToggleTask} />
+                {editing ? (
+                  <div className="min-h-0 text-[12px] leading-snug text-fg">
+                    <EditBox node={node} isNew={editing.isNew} onDone={onFinishEdit} />
                   </div>
+                ) : (
+                  node.text && (
+                    <div className="min-h-0 overflow-hidden text-[12px] leading-snug text-muted">
+                      <MarkdownLite text={node.text} onToggleTask={onToggleTask} />
+                    </div>
+                  )
                 )}
               </div>
             </div>

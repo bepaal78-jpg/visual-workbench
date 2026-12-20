@@ -56,7 +56,7 @@ export function ChatToolChooser({
           <RefreshCw size={12} /> Erneut suchen
         </button>
       </div>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-2">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(210px,100%),1fr))] gap-2">
         {sorted.map((t) => {
           const st = status(t);
           const selected = t.id === current;

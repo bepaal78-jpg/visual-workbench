@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { FolderPlus, Keyboard, Pin, Search, Settings } from 'lucide-react';
-import { formatHotkeyParts, resolveAllHotkeys, type KnownProjectEntry } from '@visual-workbench/core';
+import { formatHotkeyParts, resolveAllHotkeys, translateText, type KnownProjectEntry } from '@visual-workbench/core';
 import { useWorkbenchState } from '../state/WorkbenchContext';
 import { usePersistentState } from '../hooks/usePersistentState';
 import { cn } from '../lib/format';
@@ -77,7 +77,11 @@ export function CommandPalette({
         keys: formatHotkeyParts(hotkeys.showShortcuts),
       },
     ];
-    const filteredActions = q ? actions.filter((a) => a.kind === 'action' && a.label.toLowerCase().includes(q)) : actions;
+    const filteredActions = q ? actions.filter(
+          (a) =>
+            a.kind === 'action' &&
+            (a.label.toLowerCase().includes(q) || translateText(a.label, 'en').toLowerCase().includes(q)),
+        ) : actions;
     return [...matches.map((m) => ({ kind: 'project' as const, ...m })), ...filteredActions];
   }, [projects, pinned, query, hotkeys]);
 

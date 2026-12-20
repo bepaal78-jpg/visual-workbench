@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import {
   AlertTriangle,
   Cable,
@@ -14,6 +14,7 @@ import {
   Trash2,
   X,
   type LucideProps,
+  Server as ServerIcon,
 } from 'lucide-react';
 import {
   BUILTIN_DESKTOP_PRESETS,
@@ -40,10 +41,11 @@ import {
   type UltrawideArrangement,
 } from '../../state/WorkbenchContext';
 import { cn, FRAMEWORK_LABELS } from '../../lib/format';
+import { ServersSettingsBody } from '../servers/ServerPanels';
 import { useAppUpdateState } from '../../hooks/useAppUpdateState';
 import { Badge, Button, IconButton, Kbd, Segmented, Select, StatusDot, Switch, TextInput } from '../ui';
 
-export type SettingsPageId = 'layout' | 'preview' | 'keybindings' | 'project' | 't3';
+export type SettingsPageId = 'layout' | 'preview' | 'keybindings' | 'project' | 'servers' | 't3';
 
 export interface SettingsNavGroup {
   group: string;
@@ -63,7 +65,7 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
         id: 'layout',
         label: 'Layout & Verhalten',
         icon: LayoutPanelLeft,
-        keywords: ['language', 'sprache', 'english', 'deutsch', 'layout', 'monitor', '21:9', '16:9', 'zoom', 'autostart', 'chat folgen', 'spiegel', 'server'],
+        keywords: ['language', 'sprache', 'english', 'deutsch', 'layout', 'monitor', '21:9', '16:9', 'zoom', 'autostart', 'chat folgen', 'spiegel', 'server', 'mirror', 'orientation', 'behavior'],
       },
       {
         id: 'preview',
@@ -80,7 +82,7 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
         id: 'keybindings',
         label: 'Tastenkürzel',
         icon: Keyboard,
-        keywords: ['hotkey', 'shortcut', 'tastenkürzel', 'markieren', 'taste', 'senden', 'fokus', 'palette'],
+        keywords: ['hotkey', 'shortcut', 'shortcuts', 'keyboard', 'tastenkürzel', 'markieren', 'taste', 'senden', 'fokus', 'palette'],
       },
     ],
   },
@@ -92,6 +94,12 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
         label: 'Projekt & Dev-Server',
         icon: FolderCode,
         keywords: ['framework', 'command', 'url', 'dev-server', 'localhost', 'port'],
+      },
+      {
+        id: 'servers',
+        label: 'Server',
+        icon: ServerIcon,
+        keywords: ['server', 'ssh', 'vps', 'remote', 'umgebung', 'environment', 'host', 'schlüssel', 'key', 'laptop'],
       },
       {
         id: 't3',
@@ -108,6 +116,7 @@ export const SETTINGS_PAGE_LABELS: Record<SettingsPageId, string> = {
   preview: 'Vorschau & Geräte',
   keybindings: 'Tastenkürzel',
   project: 'Projekt & Dev-Server',
+  servers: 'Server',
   t3: 'Chat & Updates',
 };
 
@@ -148,9 +157,9 @@ export function SettingsSection({
   children: ReactNode;
 }) {
   return (
-    <section className="space-y-2.5">
+    <section data-settings-section className="space-y-2.5">
       <div className="flex min-h-7 flex-wrap items-start justify-between gap-x-4 gap-y-1 px-1">
-        <h2 className="flex min-h-7 items-center gap-2 text-[15px] font-semibold text-fg">{title}</h2>
+        <h2 data-settings-title className="flex min-h-7 items-center gap-2 text-[15px] font-semibold text-fg">{title}</h2>
         {headerAction && <div className="flex min-h-7 items-center justify-end gap-2">{headerAction}</div>}
         {description && <p className="w-full text-xs text-muted">{description}</p>}
       </div>
@@ -184,15 +193,21 @@ export function SettingsRow({
   control?: ReactNode;
   children?: ReactNode;
 }) {
+  const labelId = useId();
   return (
-    <div className={cn('@container px-4', children ? 'pt-3.5 pb-3.5' : 'py-3.5')}>
+    <div data-settings-row className={cn('@container px-4', children ? 'pt-3.5 pb-3.5' : 'py-3.5')}>
       <div className="flex flex-col gap-3 @min-[30rem]:grid @min-[30rem]:grid-cols-[minmax(0,1fr)_auto] @min-[30rem]:items-center @min-[30rem]:gap-6">
         <div className="min-w-0 flex-1 space-y-1">
-          <h3 className="flex min-h-5 min-w-0 items-center gap-2 text-sm font-medium text-fg">{title}</h3>
+          <h3 id={labelId} className="flex min-h-5 min-w-0 items-center gap-2 text-sm font-medium text-fg">{title}</h3>
           {description && <p className="max-w-2xl text-xs leading-normal text-pretty text-muted">{description}</p>}
         </div>
         {control && (
-          <div className="flex w-full min-w-0 shrink-0 items-center gap-2 @min-[30rem]:w-auto @min-[30rem]:justify-end">
+          <div
+            role="group"
+            aria-labelledby={labelId}
+            data-settings-control
+            className="flex w-full min-w-0 shrink-0 items-center gap-2 @min-[30rem]:w-auto @min-[30rem]:justify-end"
+          >
             {control}
           </div>
         )}
@@ -200,6 +215,23 @@ export function SettingsRow({
       {children && <div className="mt-3">{children}</div>}
     </div>
   );
+}
+
+/** Empty is fine (auto); otherwise it must be an http(s) URL. */
+function urlProblem(raw: string): string | null {
+  const v = raw.trim();
+  if (!v) return null;
+  try {
+    const u = new URL(v);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? null : 'Nur http:// oder https:// Adressen.';
+  } catch {
+    return 'Keine gültige Adresse (Beispiel: http://localhost:5173/).';
+  }
+}
+
+function FieldError({ message }: { message: string | null }) {
+  if (!message) return null;
+  return <p className="mt-1 text-[11.5px] text-danger">{message}</p>;
 }
 
 export function SettingsFooter({ children }: { children: ReactNode }) {
@@ -526,7 +558,17 @@ export function PreviewAndDevicesSection() {
   const c = state.config;
   const [d, setD] = useState(EMPTY_DEVICE);
   const [scanning, setScanning] = useState(false);
-  const valid = d.name.trim().length > 0 && d.width >= 200 && d.height >= 200 && d.width <= 2000 && d.height <= 3000;
+  const valid =
+    d.name.trim().length > 0 &&
+    d.width >= 200 &&
+    d.height >= 200 &&
+    d.width <= 2000 &&
+    d.height <= 3000 &&
+    d.dpr > 0 &&
+    d.dpr <= 6 &&
+    d.safeAreaTop >= 0 &&
+    d.safeAreaBottom >= 0 &&
+    d.safeAreaTop + d.safeAreaBottom < d.height / 2;
 
   const create = () => {
     if (!valid) return;
@@ -572,7 +614,7 @@ export function PreviewAndDevicesSection() {
               >
                 {BUILTIN_DESKTOP_PRESETS.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name}
+                    {BUILTIN_DESKTOP_PRESETS.filter((o) => o.name === p.name).length > 1 ? `${p.name} ${p.width}×${p.height}` : p.name}
                   </option>
                 ))}
               </Select>
@@ -785,11 +827,11 @@ export function PreviewAndDevicesSection() {
           />
           <SettingsRow
             title="Notch / Punch-Hole"
-            control={<Switch checked={d.notch} onChange={(v) => setD({ ...d, notch: v })} />}
+            control={<Switch checked={d.notch} onChange={(v) => setD({ ...d, notch: v, island: v ? false : d.island })} />}
           />
           <SettingsRow
             title="Dynamic Island"
-            control={<Switch checked={d.island} onChange={(v) => setD({ ...d, island: v })} />}
+            control={<Switch checked={d.island} onChange={(v) => setD({ ...d, island: v, notch: v ? false : d.notch })} />}
           />
           <SettingsFooter>
             <Button size="sm" variant="primary" disabled={!valid} icon={<Plus />} onClick={create}>
@@ -1091,12 +1133,16 @@ export function ProjectConfigSection() {
           title="Desktop-URL"
           description="Leer lassen für automatische Erkennung."
           control={
-            <TextInput
-              className="w-56 font-mono"
-              placeholder="http://localhost:5173/"
-              value={form.desktopUrl}
-              onChange={(e) => setForm({ ...form, desktopUrl: e.target.value })}
-            />
+            <div className="flex flex-col items-end">
+              <TextInput
+                className="w-56 font-mono"
+                placeholder="http://localhost:5173/"
+                aria-invalid={!!urlProblem(form.desktopUrl)}
+                value={form.desktopUrl}
+                onChange={(e) => setForm({ ...form, desktopUrl: e.target.value })}
+              />
+              <FieldError message={urlProblem(form.desktopUrl)} />
+            </div>
           }
         />
         <SettingsRow
@@ -1106,10 +1152,12 @@ export function ProjectConfigSection() {
             <TextInput
               className="w-56 font-mono"
               placeholder="http://localhost:8081/"
+              aria-invalid={!!urlProblem(form.mobileUrl)}
               value={form.mobileUrl}
               onChange={(e) => setForm({ ...form, mobileUrl: e.target.value })}
             />
           }
+          children={urlProblem(form.mobileUrl) ? <FieldError message={urlProblem(form.mobileUrl)} /> : undefined}
         />
         {dirty && (
           <SettingsFooter>
@@ -1119,6 +1167,7 @@ export function ProjectConfigSection() {
             <Button
               size="sm"
               variant="primary"
+              disabled={!!urlProblem(form.desktopUrl) || !!urlProblem(form.mobileUrl)}
               onClick={() =>
                 void updateConfig({
                   framework: form.framework,
@@ -1141,11 +1190,23 @@ export function ProjectConfigSection() {
 /* 5. Chat & Updates                                                     */
 /* ------------------------------------------------------------------------ */
 
+export function ServersSection() {
+  return (
+    <SettingsSection
+      title="Server"
+      description="Projekte können auf diesem Computer oder auf einem eigenen Server (per SSH) liegen. Ein Server ist optional – ohne ihn arbeitest du mit lokalen Ordnern."
+    >
+      <ServersSettingsBody />
+    </SettingsSection>
+  );
+}
+
 export function T3AndSyncSection() {
   const { api, state, run, updateConfig, notify } = useWorkbenchState();
   const updateState = useAppUpdateState();
   const t3 = state.config.t3Code;
   const [form, setForm] = useState(t3);
+  const mcpPortOk = Number.isInteger(form.mcpPort) && form.mcpPort >= 1 && form.mcpPort <= 65535;
   const [status, setStatus] = useState<{ connected: boolean; projectTitle: string; mcpPort: number } | null>(null);
   const dirty = JSON.stringify(form) !== JSON.stringify(t3);
 
@@ -1230,10 +1291,14 @@ export function T3AndSyncSection() {
               <TextInput
                 className="w-24 font-mono"
                 type="number"
+                min={1}
+                max={65535}
+                aria-invalid={!mcpPortOk}
                 value={form.mcpPort}
                 onChange={(e) => setForm({ ...form, mcpPort: Number(e.target.value) || 0 })}
               />
             }
+            children={mcpPortOk ? undefined : <FieldError message="Der Port muss zwischen 1 und 65535 liegen." />}
           />
           <SettingsRow
             title="Auto-Verify nach Änderung"
@@ -1263,7 +1328,7 @@ export function T3AndSyncSection() {
               <Button size="sm" variant="ghost" onClick={() => setForm(t3)}>
                 Verwerfen
               </Button>
-              <Button size="sm" variant="primary" onClick={() => void updateConfig({ t3Code: form })}>
+              <Button size="sm" variant="primary" disabled={!mcpPortOk} onClick={() => void updateConfig({ t3Code: form })}>
                 Speichern
               </Button>
             </SettingsFooter>

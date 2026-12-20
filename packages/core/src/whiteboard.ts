@@ -55,9 +55,11 @@ export function tableMarkdown(rows: unknown): string {
   const clean = rows
     .filter((r): r is unknown[] => Array.isArray(r))
     .slice(0, 60)
-    .map((r) => r.slice(0, 12).map((c) => String(c ?? '').replace(/\|/g, '/').replace(/[\r\n]+/g, ' ').trim()));
+    .map((r) => r.slice(0, 12).map((c) => String(c ?? '').replace(/\|/g, '\\|').replace(/[\r\n]+/g, ' ').trim()))
+    .filter((r) => r.length > 0);
   if (!clean.length) return '';
   const cols = Math.max(...clean.map((r) => r.length));
+  if (!cols) return '';
   const line = (r: string[]): string => `| ${Array.from({ length: cols }, (_, i) => r[i] ?? '').join(' | ')} |`;
   return [line(clean[0]!), `|${' --- |'.repeat(cols)}`, ...clean.slice(1).map(line)].join('\n');
 }
@@ -67,16 +69,27 @@ export function svgDataUrl(svg: unknown): string | undefined {
   if (typeof svg !== 'string' || !/<svg[\s>]/i.test(svg)) return undefined;
   const safe = svg
     .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/\son\w+\s*=\s*("[^"]*"|'[^']*')/gi, '')
-    .replace(/(href\s*=\s*["'])\s*javascript:[^"']*/gi, '$1#')
+    .replace(/<script\b[^>]*\/?>/gi, '')
+    .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
+    .replace(/[\s/]on\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, ' ')
+    .replace(/(href\s*=\s*["'])\s*(?:javascript|vbscript|data):[^"']*/gi, '$1#')
+    .replace(/(href\s*=\s*)(?:javascript|vbscript|data):[^\s>]*/gi, '$1"#"')
     .slice(0, 400_000);
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(safe)}`;
 }
 
+/** Coordinates and sizes beyond this are clamped (keeps "Show all" and rendering usable). */
+const MAX_COORD = 100_000;
+const MAX_SIZE = 20_000;
+/** Max new nodes / edges one apply call may create (explicit nodes + mermaid). */
+const MAX_NEW_NODES = 400;
+const clampSize = (v: number): number => Math.max(24, Math.min(MAX_SIZE, v));
+const clampCoord = (v: number): number => Math.max(-MAX_COORD, Math.min(MAX_COORD, v));
+
 /** Freehand points [x0,y0,x1,y1,…] (relative to the node) → cleaned list. */
 export function cleanPoints(raw: unknown): number[] | undefined {
   if (!Array.isArray(raw)) return undefined;
-  const pts = raw.slice(0, 8000).map((v) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 10) / 10 : 0));
+  const pts = raw.slice(0, 8000).map((v) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(Math.max(-MAX_COORD, Math.min(MAX_COORD, v)) * 10) / 10 : 0));
   if (pts.length % 2) pts.pop();
   return pts.length >= 4 ? pts : undefined;
 }
@@ -294,11 +307,28 @@ export function sanitizeMediaUrl(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
+  const svgData = /^data:image\/svg\+xml(;[^,]*)?,/i.exec(trimmed);
+  if (svgData) {
+    const body = trimmed.slice(svgData[0].length);
+    let markup = '';
+    try {
+      markup = /;base64/i.test(svgData[1] ?? '') ? decodeBase64Utf8(body) : decodeURIComponent(body);
+    } catch {
+      return undefined;
+    }
+    return svgDataUrl(markup);
+  }
   if (/^(https?:\/\/|file:\/\/|data:(?:image|video)\/)/i.test(trimmed)) return trimmed.slice(0, 500_000);
   // Convert absolute local Unix/Windows paths cleanly to file:// URLs for local media previews.
   if (/^\/(?!\/)/.test(trimmed)) return `file://${trimmed.slice(0, 4096)}`;
   if (/^[a-zA-Z]:[\\/]/.test(trimmed)) return `file:///${trimmed.replace(/\\/g, '/').slice(0, 4096)}`;
   return undefined;
+}
+
+function decodeBase64Utf8(b64: string): string {
+  const bin = atob(b64.replace(/\s+/g, ''));
+  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
 }
 
 export function domainOfUrl(raw: string | undefined): string {
@@ -716,6 +746,20 @@ const SHAPE_OPENERS: { open: string; close: string[]; shape: WbShape }[] = [
   { open: '>', close: [']'], shape: 'rect' },
 ];
 
+/** Removes a `%%` comment unless it sits inside quotes or brackets (labels like "50%% done"). */
+function stripMermaidComment(line: string): string {
+  let quote = false;
+  let depth = 0;
+  for (let i = 0; i < line.length - 1; i++) {
+    const c = line[i]!;
+    if (c === '"') quote = !quote;
+    else if (!quote && (c === '[' || c === '(' || c === '{')) depth++;
+    else if (!quote && (c === ']' || c === ')' || c === '}')) depth = Math.max(0, depth - 1);
+    else if (!quote && depth === 0 && c === '%' && line[i + 1] === '%') return line.slice(0, i);
+  }
+  return line;
+}
+
 function cleanLabel(raw: string): string {
   let t = raw.trim();
   if (t.startsWith('"') && t.endsWith('"') && t.length >= 2) t = t.slice(1, -1);
@@ -837,7 +881,7 @@ export function parseMermaidFlowchart(src: string): ParsedFlowchart {
     .split('\n')
     .flatMap((l) => l.split(/;(?=(?:[^"]*"[^"]*")*[^"]*$)/));
   for (const rawLine of lines) {
-    const line = rawLine.replace(/%%.*$/, '').trim();
+    const line = stripMermaidComment(rawLine).trim();
     if (!line || line.startsWith('```')) continue;
     const header = /^(graph|flowchart)\b\s*(TD|TB|BT|LR|RL)?/i.exec(line);
     if (header) {
@@ -964,6 +1008,11 @@ export function applyWhiteboardOps(
     const n = nodes.find((x) => x.id === patch.id);
     if (!n) continue;
     if (patch.locked === false) delete n.locked;
+    if (n.locked) {
+      const touches = Object.keys(patch).some((k) => k !== 'id' && k !== 'locked');
+      if (touches) skipped.add(n.id);
+      continue;
+    }
     if (typeof patch.text === 'string') n.text = patch.text.slice(0, 20000);
     if (patch.url !== undefined) {
       const url = sanitizeMediaUrl(patch.url);
@@ -992,7 +1041,7 @@ export function applyWhiteboardOps(
     for (const k of ['x', 'y', 'w', 'h'] as const) {
       if (typeof patch[k] !== 'number' || !Number.isFinite(patch[k]) || patch[k] === n[k]) continue;
       if (n.locked) skipped.add(n.id);
-      else n[k] = k === 'w' || k === 'h' ? Math.max(24, patch[k]!) : patch[k]!;
+      else n[k] = k === 'w' || k === 'h' ? clampSize(patch[k]!) : clampCoord(patch[k]!);
     }
     if (patch.locked === true) n.locked = true;
     n.updatedAt = now;
@@ -1043,8 +1092,8 @@ export function applyWhiteboardOps(
       ref,
       input: { ...input, type, text: safeText, ...(shape ? { shape } : {}) },
       id: ctx.newId(),
-      w: num(input.w, est.w),
-      h: num(input.h, estH),
+      w: clampSize(type === 'draw' ? est.w : num(input.w, est.w)),
+      h: clampSize(type === 'draw' ? est.h : num(input.h, estH)),
       fixed: typeof input.x === 'number' && typeof input.y === 'number',
     });
   };
@@ -1053,6 +1102,9 @@ export function applyWhiteboardOps(
     const flow = parseMermaidFlowchart(payload.mermaid);
     if (!payload.layout || payload.layout === 'auto') direction = flow.direction;
     const refMap = new Map<string, string>();
+    const room = Math.max(0, MAX_NEW_NODES - pending.length);
+    if (flow.nodes.length > room) throw new Error(`mermaid: max ${MAX_NEW_NODES} nodes per call (got ${flow.nodes.length + pending.length})`);
+    if (flow.edges.length + pendingEdges.length > MAX_NEW_NODES) throw new Error(`mermaid: max ${MAX_NEW_NODES} edges per call`);
     for (const n of flow.nodes) {
       const before = pending.length;
       addPending({ ref: n.ref, type: 'shape', shape: n.shape, text: n.text });
@@ -1104,8 +1156,8 @@ export function applyWhiteboardOps(
     const node: WbNode = {
       id: p.id,
       type: p.input.type ?? 'note',
-      x: Math.round(num(p.input.x, 0)),
-      y: Math.round(num(p.input.y, 0)),
+      x: Math.round(clampCoord(num(p.input.x, 0))),
+      y: Math.round(clampCoord(num(p.input.y, 0))),
       w: Math.round(p.w),
       h: Math.round(p.h),
       text: (p.input.text ?? '').slice(0, 20000),
@@ -1187,6 +1239,7 @@ export function applyWhiteboardOps(
         .map((it): WbNodeInput | null => {
           if (typeof it === 'string') return { text: it };
           if (!it || typeof it !== 'object') return null;
+          if (it.type === 'draw') return null; // freehand needs points + position: use nodes instead
           const tbl = tableMarkdown(it.table);
           if (tbl) it = { ...it, text: [it.text?.trim(), tbl].filter(Boolean).join('\n\n') };
           const svgUrl = svgDataUrl(it.svg);
@@ -1292,7 +1345,7 @@ export function applyWhiteboardOps(
       cy += rowH + gapY;
     }
   }
-  if (payload.title?.trim() && created.length) {
+  if (payload.title?.trim() && (created.length || frames.length)) {
     const f = frameAround(payload.title.trim(), [...created, ...frames], 'gray');
     if (f) frames.unshift(f);
   }

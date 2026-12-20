@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setLanguage, tr } from '@visual-workbench/core';
-import type { AiActivityInfo, AiActivityStep, DevServerLogEntry, DevServerState, EnsureDevResult, InteractPayload, KnownProjectEntry, PreviewSurfaceState, RemoteProjectInfo, SurfaceType, SurfaceViewInfo, UIAnnotation, WorkbenchRpcApi, WorkbenchStateSnapshot } from '@visual-workbench/core';
+import type { AiActivityInfo, AiActivityStep, DevServerLogEntry, DevServerState, EnsureDevResult, InteractPayload, KnownProjectEntry, WorkbenchServerInput, PreviewSurfaceState, RemoteProjectInfo, SurfaceType, SurfaceViewInfo, UIAnnotation, WorkbenchRpcApi, WorkbenchStateSnapshot } from '@visual-workbench/core';
 import { PerfMonitor } from './perf.js';
 import { Supervisor } from './supervisor.js';
 import { T3Activity } from './t3Activity.js';
@@ -91,7 +91,7 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     { T3Sync },
     { T3Embed, T3_EMBED_PARTITION },
     { RemoteMirror, lookupRemoteThread, mirrorPathFor, listRemoteProjects, sendRemoteThreadMessage, sshBaseArgs, sshExecutable, shQuote, runRemotePython },
-    { findSshEnvironment, listSshEnvironments, setExtraSshEnvironmentsFile },
+    { findSshEnvironment, listSshEnvironments, setExtraSshEnvironmentsFile, listT3SshEnvironments },
     handoff,
     adbDeploy,
     adbStreamMod,
@@ -105,6 +105,7 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     { remoteDevScript },
     { ErrorCollector },
     { RemoteActivityWatcher },
+    serverReg,
   ] = await Promise.all([
       import('@visual-workbench/core'),
       import('@visual-workbench/adapters'),
@@ -131,6 +132,7 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
       import('./remoteDev.js'),
       import('./autoErrors.js'),
       import('./remoteActivity.js'),
+      import('./serverRegistry.js'),
     ]);
   const { IPC_CHANNELS, DEFAULT_WORKBENCH_RPC_PORT } = core;
 
@@ -476,6 +478,8 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
   // Every SSH-reachable T3 environment contributes its projects (same list as T3's sidebar). Opening one
   // starts the mirror first, so a server project works exactly like a local one – no chat needed.
   setExtraSshEnvironmentsFile(path.join(app.getPath('userData'), 'remote-ssh.json'));
+  // Servers added in the Workbench (Settings → Servers / project switcher) live in the same file.
+  const servers = new serverReg.ServerRegistry(path.join(app.getPath('userData'), 'remote-ssh.json'), listT3SshEnvironments);
   const mirrorBase = path.join(app.getPath('userData'), 'remote-mirrors');
   let remoteEntries: KnownProjectEntry[] = [];
   let loadedRemoteEnvs = new Set<string>();
@@ -584,6 +588,22 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     const envs = await listSshEnvironments().catch(() => []);
     sshEnvCache = envs;
     const next: KnownProjectEntry[] = [];
+    // Folders opened on servers added in the Workbench (no T3 Code needed on the server).
+    for (const srv of servers.own()) {
+      const env = envs.find((e) => e.environmentId === srv.id);
+      if (!env) continue;
+      for (const folder of srv.folders ?? []) {
+        next.push({
+          id: `wbs:${srv.id}:${folder}`,
+          title: path.posix.basename(folder) || folder,
+          path: mirrorPathFor(mirrorBase, env, folder),
+          source: 'recent',
+          remoteEnvironmentId: srv.id,
+          remoteLabel: srv.label,
+          remotePath: folder,
+        });
+      }
+    }
     const nextLoaded = new Set<string>();
     const nextGroups = new Map<string, string>();
     let groupsKnown = false;
@@ -611,7 +631,7 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
         } catch (err) {
           // Server unreachable: keep its last known projects.
           log(`remote projects of ${env.label} unavailable:`, (err as Error).message);
-          next.push(...remoteEntries.filter((e) => e.remoteEnvironmentId === env.environmentId));
+          next.push(...remoteEntries.filter((e) => e.remoteEnvironmentId === env.environmentId && !e.id.startsWith('wbs:')));
         }
       }),
     );
@@ -882,6 +902,7 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
       log('remote mirror first sync failed:', (err as Error).message);
       // A workspace root / giant folder: never mirrored, the open fails with the reason.
       if ((err as Error).name === 'MirrorTooLargeError') {
+        Object.assign(err as Error, { environmentId: env.environmentId, remotePath: remoteRoot });
         if (mirror === m) stopMirror();
         // A partial copy from older versions (can be gigabytes): removed in the background.
         for (const f of [localPath, `${localPath}.wb-mirror-state.json`, remoteSidecar(localPath)]) void fs.rm(f, { recursive: true, force: true }).catch(() => undefined);
@@ -940,6 +961,13 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
 
   const followT3Thread = async (threadId: string | null, environmentId: string | null = null, initial = false): Promise<void> => {
     const seq = ++followSeq;
+    // Only the T3 chat picks the project. With Claude Code, Codex & co. the user chooses it in the
+    // project switcher, so a T3 thread in the background (e.g. on a server) never takes over.
+    if (core.isTerminalChatTool(store.getConfig().chatTool)) {
+      pendingFollow = null;
+      store.setProjectFollowHint(null);
+      return;
+    }
     if (!threadId) {
       if (t3sync.isAvailable()) t3sync.focusThread(null);
       return;
@@ -1059,11 +1087,16 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     return applyKnownProjects(localEntries);
   };
 
+  // Each openProject call takes a ticket; a later call makes the earlier one stop at its next await,
+  // so two fast clicks never leave the store on project A while the dev server runs for project B.
+  let openEpoch = 0;
   const openProject = async (
     projectPath: string,
     opts: { ensureInT3?: boolean; t3Title?: string; remote?: boolean; noAutoStart?: boolean } = {},
   ): Promise<void> => {
     if (typeof projectPath !== 'string' || !projectPath.trim()) throw new Error('Projektpfad fehlt');
+    const epoch = ++openEpoch;
+    const superseded = (): boolean => epoch !== openEpoch;
     let resolved = path.resolve(projectPath);
     // A server project from the list: mirror it first (its local folder may not exist yet).
     const remoteEntry = opts.remote ? null : remoteEntryFor(resolved);
@@ -1071,6 +1104,7 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
       const env = await findSshEnvironment(remoteEntry.remoteEnvironmentId);
       if (!env) throw new Error(`Server ${remoteEntry.remoteLabel ?? ''} ist nicht per SSH erreichbar`);
       resolved = await ensureMirror(env, remoteEntry.remotePath);
+      if (superseded()) return;
       opts = { ...opts, remote: true, ensureInT3: false };
     }
     let isDir = false;
@@ -1082,12 +1116,14 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     if (!isDir) throw new Error(`Ordner existiert nicht: ${resolved}`);
     // A mirror folder opened from the project list / on start: bring its mirror back to life.
     const isRemote = opts.remote === true || (await resumeMirrorFor(resolved));
+    if (superseded()) return;
     if (!isRemote) stopMirror();
     if (opts.ensureInT3 && isRemote) opts = { ...opts, ensureInT3: false };
     await dev.stop();
     dev.clearLogs();
     if (projectErrors.getProject() !== resolved) projectErrors.reset(resolved);
     const detection = await adapters.detectProject(resolved);
+    if (superseded()) return;
     const matchedRemote = remoteEntryFor(resolved);
     const preferredTitle =
       opts.t3Title?.trim() ||
@@ -1109,6 +1145,7 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     }
     if (opts.ensureInT3) {
       await t3sync.ensureProject(resolved, opts.t3Title).catch((err) => log('t3 project add failed:', (err as Error).message));
+      if (superseded()) return;
     }
     t3sync.projectChanged();
     activity.reset();
@@ -1403,6 +1440,11 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
       void preview.syncEmulation();
     }
     if (after.mobileBridgeMode !== before.mobileBridgeMode) syncAdbWatch();
+    // Switched to Claude Code, Codex & co.: a pending "follow the T3 chat" hint no longer applies.
+    if (after.chatTool !== before.chatTool && core.isTerminalChatTool(after.chatTool)) {
+      pendingFollow = null;
+      store.setProjectFollowHint(null);
+    }
     if (store.getRemoteProject() && !profileSync?.isApplyingRemote()) profileSync?.schedulePush({ urgent: true });
     if (
       after.t3Code.mcpPort !== before.t3Code.mcpPort &&
@@ -1429,7 +1471,15 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     return res.canceled || !res.filePaths[0] ? null : res.filePaths[0];
   });
   handle(IPC_CHANNELS.PROJECT_OPEN, async (projectPath: string) => {
-    await openProject(projectPath, { ensureInT3: true });
+    try {
+      await openProject(projectPath, { ensureInT3: true });
+    } catch (err) {
+      // A workspace root (many repos) on a server is not one project: let the user pick the project
+      // inside it instead of showing an error. The open project stays as it was.
+      const e = err as Error & { environmentId?: string; remotePath?: string };
+      if (e.name !== 'MirrorTooLargeError' || !e.environmentId || !e.remotePath) throw err;
+      send(IPC_CHANNELS.SERVERS_PICK_FOLDER, { serverId: e.environmentId, path: e.remotePath, note: e.message });
+    }
     return store.getSnapshot();
   });
   handle(IPC_CHANNELS.PROJECT_CREATE, async (input: { name: string; parentDir?: string; template?: 'web-html' | 'vite-react' | 'empty' }) => {
@@ -1775,9 +1825,14 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     applyVersionMeta: (meta) => {
       versions.mergeRemoteMeta(meta);
     },
-    switchToRemoteProject: async (environmentId, remotePath) => {
-      const env = (await findSshEnvironment(environmentId)) ?? (await listSshEnvironments().catch(() => []))[0];
-      if (!env) return;
+    switchToRemoteProject: async (environmentId, remotePath, syncEnvironmentId) => {
+      // Unknown here (e.g. a server another device added itself): the project lives on the server the
+      // sync data came from – never guess another server.
+      const env = (await findSshEnvironment(environmentId)) ?? (await findSshEnvironment(syncEnvironmentId));
+      if (!env) {
+        log(`profile sync: server ${environmentId} unknown here – not switching`);
+        return;
+      }
       const localPath = await ensureMirror(env, remotePath);
       await openProject(localPath, { remote: true });
     },
@@ -2035,10 +2090,11 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
       return ensureMirror(env, await remoteAppRoot(env, hit.remotePath, project));
     }
     if (existsSync(project)) return path.resolve(project);
-    // Unknown server folder (not a T3 project): mirror it from the only/first SSH server.
+    // Unknown server folder (not a T3 project): mirror it only when exactly one server is known –
+    // with several servers the folder could be on any of them, so never guess.
     if (want.startsWith('/')) {
-      const env = sshEnvCache[0] ?? (await listSshEnvironments().catch(() => []))[0];
-      if (env) return ensureMirror(env, want);
+      const envs = sshEnvCache.length ? sshEnvCache : await listSshEnvironments().catch(() => []);
+      if (envs.length === 1) return ensureMirror(envs[0]!, want);
     }
     throw new Error(`Projekt nicht gefunden: ${project}`);
   };
@@ -2138,6 +2194,65 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
   handle(IPC_CHANNELS.CHAT_TERM_FOCUS, (id: unknown) => chatTerms.focus(typeof id === 'string' ? id : null));
   handle(IPC_CHANNELS.CHAT_TERM_KILL, (id: unknown) => {
     if (typeof id === 'string') chatTerms.dispose(id);
+  });
+
+  // ------------------------------------------- servers (SSH), independent of T3 Code
+  const serverEnv = async (raw: unknown): Promise<SshEnvironment> => {
+    if (typeof raw === 'string') {
+      const env = await findSshEnvironment(raw);
+      if (!env) throw new Error('Diesen Server gibt es nicht mehr.');
+      return env;
+    }
+    const clean = serverReg.normalizeServerInput((raw ?? {}) as WorkbenchServerInput);
+    return { environmentId: 'test', ...clean };
+  };
+  const afterServersChanged = async (): Promise<void> => {
+    await refreshRemoteProjects().catch(() => false);
+    await refreshCatalog().catch(() => undefined);
+  };
+  handle(IPC_CHANNELS.SERVERS_LIST, () => servers.list());
+  handle(IPC_CHANNELS.SERVERS_SAVE, async (raw: unknown) => {
+    const saved = servers.save((raw ?? {}) as WorkbenchServerInput);
+    log(`server saved: ${saved.label}`);
+    void afterServersChanged();
+    return saved;
+  });
+  handle(IPC_CHANNELS.SERVERS_REMOVE, async (id: unknown) => {
+    if (typeof id !== 'string') return;
+    servers.remove(id);
+    void afterServersChanged();
+  });
+  handle(IPC_CHANNELS.SERVERS_TEST, async (raw: unknown) => {
+    let env: SshEnvironment;
+    try {
+      env = await serverEnv(raw);
+    } catch (err) {
+      return { ok: false, detail: (err as Error).message };
+    }
+    return serverReg.testServer(env);
+  });
+  handle(IPC_CHANNELS.SERVERS_LIST_DIRS, async (id: unknown, dir: unknown) => {
+    if (typeof id !== 'string') return { ok: false, path: '', dirs: [], detail: 'Kein Server gewählt.' };
+    const env = await findSshEnvironment(id);
+    if (!env) return { ok: false, path: String(dir ?? ''), dirs: [], detail: 'Diesen Server gibt es nicht mehr.' };
+    return serverReg.listServerDirs(env, typeof dir === 'string' ? dir : '');
+  });
+  handle(IPC_CHANNELS.SERVERS_OPEN, async (id: unknown, dir: unknown) => {
+    try {
+      if (typeof id !== 'string' || typeof dir !== 'string' || !dir.startsWith('/')) throw new Error('Bitte einen Ordner auf dem Server wählen.');
+      const remotePath = dir.replace(/\/+$/, '') || '/';
+      if (remotePath === '/') throw new Error('Das ganze Dateisystem lässt sich nicht öffnen – bitte einen Projektordner wählen.');
+      const env = await findSshEnvironment(id);
+      if (!env) throw new Error('Diesen Server gibt es nicht mehr.');
+      const localPath = await ensureMirror(env, remotePath);
+      await openProject(localPath, { remote: true });
+      servers.rememberFolder(id, remotePath);
+      void afterServersChanged();
+      return { ok: true };
+    } catch (err) {
+      log('open server folder failed:', (err as Error).message);
+      return { ok: false, detail: (err as Error).message };
+    }
   });
 
   handle(IPC_CHANNELS.WHITEBOARD_GET, (rawSlot?: unknown) => {

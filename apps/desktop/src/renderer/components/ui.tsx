@@ -35,7 +35,7 @@ const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
   ghost: 'border border-transparent text-muted hover:bg-white/[0.06] hover:text-fg',
   danger: 'border border-transparent bg-danger/14 text-danger hover:bg-danger/22',
   subtle: 'border border-transparent bg-white/[0.04] text-muted hover:bg-white/[0.08] hover:text-fg',
-  link: 'border border-transparent bg-white/[0.04] text-muted hover:bg-white/[0.08] hover:text-fg',
+  link: 'border border-transparent bg-transparent px-1 text-accent-ink hover:underline',
 };
 
 const BUTTON_SIZES: Record<ButtonSize, string> = {
@@ -436,10 +436,17 @@ export function Select({
     );
   }, [open, entries.length]);
 
+  const highlightRef = useRef(highlight);
+  highlightRef.current = highlight;
   useEffect(() => {
     if (!open) return;
-    const idx = Math.max(0, options.findIndex((o) => o.value === currentValue && !o.disabled));
-    setHighlight(idx);
+    setHighlight(Math.max(0, options.findIndex((o) => o.value === currentValue && !o.disabled)));
+    // Only when the list opens: re-running on every highlight change snapped it back.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
     const onDown = (e: MouseEvent) => {
       const t = e.target as Node;
       if (triggerRef.current?.contains(t) || listRef.current?.contains(t)) return;
@@ -465,8 +472,15 @@ export function Select({
         });
       } else if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        const opt = options[highlight];
+        const opt = options[highlightRef.current];
         if (opt && !opt.disabled) selectValue(opt.value);
+      } else if (e.key === 'Home' || e.key === 'End') {
+        e.preventDefault();
+        const order = e.key === 'Home' ? options.map((_, i) => i) : options.map((_, i) => options.length - 1 - i);
+        const first = order.find((i) => !options[i]!.disabled);
+        if (first !== undefined) setHighlight(first);
+      } else if (e.key === 'Tab') {
+        setOpen(false);
       }
     };
     const onResize = () => setOpen(false);
@@ -484,7 +498,8 @@ export function Select({
       window.removeEventListener('resize', onResize);
       window.removeEventListener('scroll', onScroll, true);
     };
-  }, [open, options, currentValue, highlight]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, options, currentValue]);
 
   const selectValue = (next: string) => {
     setOpen(false);
@@ -697,7 +712,7 @@ export function EmptyState({
   className?: string;
 }) {
   return (
-    <div className={cn('flex h-full w-full flex-col items-center justify-center gap-2 p-6 text-center', className)}>
+    <div className={cn('flex min-h-full w-full flex-col items-center justify-center gap-2 p-6 text-center', className)}>
       {icon && (
         <div className="mb-1 flex h-11 w-11 items-center justify-center rounded-xl bg-accent/10 text-accent-ink">
           {icon}
@@ -1020,6 +1035,7 @@ export function ModalShell({
   ariaLabel,
   zIndexClass = Z_INDEX.dialog,
   disableBackdropClose = false,
+  closeOnEscape = true,
   className,
   children,
 }: {
@@ -1027,11 +1043,28 @@ export function ModalShell({
   ariaLabel: string;
   zIndexClass?: string;
   disableBackdropClose?: boolean;
+  closeOnEscape?: boolean;
   className?: string;
   children: ReactNode;
 }) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    if (!closeOnEscape) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      const dialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+      if (dialogs[dialogs.length - 1] !== rootRef.current) return;
+      e.preventDefault();
+      closeRef.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [closeOnEscape]);
   return (
     <div
+      ref={rootRef}
       data-wb-ui
       role="dialog"
       aria-modal="true"

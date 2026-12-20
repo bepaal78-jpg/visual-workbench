@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { translateText } from '@visual-workbench/core';
 import { Search, Settings, X } from 'lucide-react';
 import { cn } from '../lib/format';
 import { usePersistentState } from '../hooks/usePersistentState';
@@ -9,6 +10,7 @@ import {
   LayoutAndBehaviorSection,
   PreviewAndDevicesSection,
   ProjectConfigSection,
+  ServersSection,
   SETTINGS_NAV,
   SETTINGS_PAGE_LABELS,
   T3AndSyncSection,
@@ -52,6 +54,11 @@ export function SettingsModal({
     const onKey = (e: KeyboardEvent) => {
       if (recordingHotkey) return;
       if (e.key === 'Escape') {
+        // An open dropdown or a dialog above the settings handles Escape itself.
+        if (document.querySelector('[role="listbox"]')) return;
+        const dialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+        const top = dialogs[dialogs.length - 1];
+        if (top && searchRef.current && !top.contains(searchRef.current)) return;
         e.preventDefault();
         e.stopPropagation();
         onClose();
@@ -83,6 +90,7 @@ export function SettingsModal({
       for (const item of g.items) {
         if (
           item.label.toLowerCase().includes(normalizedQuery) ||
+          translateText(item.label, 'en').toLowerCase().includes(normalizedQuery) ||
           item.keywords.some((kw) => kw.includes(normalizedQuery))
         ) {
           matched.add(item.id);
@@ -92,11 +100,58 @@ export function SettingsModal({
     return matched;
   }, [normalizedQuery]);
 
+  // Search filters individual rows by what they show (already in the UI language), not just pages.
+  const resultsRef = useRef<HTMLDivElement>(null);
+  const [noResults, setNoResults] = useState(false);
+  useEffect(() => {
+    if (!normalizedQuery) {
+      setNoResults(false);
+      return;
+    }
+    let frame = 0;
+    const apply = (): void => {
+      const root = resultsRef.current;
+      if (!root) return;
+      const q = normalizedQuery;
+      const has = (el: Element): boolean => (el.textContent ?? '').toLowerCase().includes(q);
+      let visible = 0;
+      root.querySelectorAll<HTMLElement>('[data-settings-section]').forEach((sec) => {
+        const title = sec.querySelector('[data-settings-title]');
+        const titleHit = !!title && has(title);
+        const rows = sec.querySelectorAll<HTMLElement>('[data-settings-row]');
+        let rowHits = 0;
+        rows.forEach((row) => {
+          const hit = titleHit || has(row);
+          row.hidden = !hit;
+          if (hit) rowHits++;
+        });
+        const show = rows.length ? rowHits > 0 : titleHit || has(sec);
+        sec.hidden = !show;
+        if (show) visible++;
+      });
+      setNoResults(visible === 0);
+    };
+    // Wait two frames so the DOM translation has run on freshly mounted sections.
+    frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(apply);
+    });
+    const obs = new MutationObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(apply);
+    });
+    if (resultsRef.current) obs.observe(resultsRef.current, { childList: true, subtree: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      obs.disconnect();
+    };
+  }, [normalizedQuery]);
+
   if (!open) return null;
 
   return createPortal(
     <ModalShell
       onClose={onClose}
+      closeOnEscape={false}
       ariaLabel="Workbench-Einstellungen"
       zIndexClass={Z_INDEX.settings}
       disableBackdropClose={recordingHotkey}
@@ -118,6 +173,7 @@ export function SettingsModal({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Suchen…"
+                aria-label="Einstellungen durchsuchen"
                 className="min-w-0 flex-1 bg-transparent text-xs text-fg outline-none placeholder:text-muted/60"
               />
               {query ? (
@@ -153,6 +209,7 @@ export function SettingsModal({
                       <button
                         key={item.id}
                         type="button"
+                        aria-current={active ? 'page' : undefined}
                         onClick={() => {
                           setQuery('');
                           setStoredPage(item.id);
@@ -173,9 +230,7 @@ export function SettingsModal({
               );
             })}
             {matchingNavPages && matchingNavPages.size === 0 && (
-              <div className="px-2.5 py-2 text-xs text-muted">
-                Zeige passende Tastenkürzel rechts…
-              </div>
+              <div className="px-2.5 py-2 text-xs text-muted">Treffer stehen rechts.</div>
             )}
           </nav>
         </aside>
@@ -187,7 +242,13 @@ export function SettingsModal({
               <span className="text-muted">Einstellungen</span>
               <span className="text-muted/40">/</span>
               <span className="truncate font-medium text-fg">
-                {normalizedQuery ? `Suche: „${query.trim()}“` : SETTINGS_PAGE_LABELS[page]}
+                {normalizedQuery ? (
+                  <>
+                    <span>Suche:</span> <span data-no-i18n>“{query.trim()}”</span>
+                  </>
+                ) : (
+                  SETTINGS_PAGE_LABELS[page]
+                )}
               </span>
             </div>
             <IconButton size="sm" label="Einstellungen schließen (Esc)" onClick={onClose}>
@@ -198,21 +259,26 @@ export function SettingsModal({
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-7 pb-4">
               {normalizedQuery ? (
-                <>
-                  {(!matchingNavPages || matchingNavPages.has('keybindings') || normalizedQuery.length >= 1) && (
-                    <KeybindingsSection filterQuery={query} onCaptureChange={setRecordingHotkey} />
+                <div ref={resultsRef} className="flex flex-col gap-7">
+                  <LayoutAndBehaviorSection />
+                  <PreviewAndDevicesSection />
+                  <KeybindingsSection filterQuery={query} onCaptureChange={setRecordingHotkey} />
+                  <ProjectConfigSection />
+                  <ServersSection />
+                  <T3AndSyncSection />
+                  {noResults && (
+                    <div className="rounded-[14px] border border-dashed border-white/[0.1] px-4 py-8 text-center text-sm text-muted">
+                      Keine passenden Einstellungen gefunden.
+                    </div>
                   )}
-                  {matchingNavPages?.has('layout') && <LayoutAndBehaviorSection />}
-                  {matchingNavPages?.has('preview') && <PreviewAndDevicesSection />}
-                  {matchingNavPages?.has('project') && <ProjectConfigSection />}
-                  {matchingNavPages?.has('t3') && <T3AndSyncSection />}
-                </>
+                </div>
               ) : (
                 <>
                   {page === 'layout' && <LayoutAndBehaviorSection />}
                   {page === 'preview' && <PreviewAndDevicesSection />}
                   {page === 'keybindings' && <KeybindingsSection onCaptureChange={setRecordingHotkey} />}
                   {page === 'project' && <ProjectConfigSection />}
+                  {page === 'servers' && <ServersSection />}
                   {page === 't3' && <T3AndSyncSection />}
                 </>
               )}

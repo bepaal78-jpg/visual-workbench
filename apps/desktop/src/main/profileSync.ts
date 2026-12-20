@@ -316,7 +316,8 @@ export interface ProfileSyncDeps {
   getVersionMeta: () => VersionMeta;
   applyProjectDoc: (doc: SyncedProjectDoc) => void;
   applyVersionMeta: (meta: VersionMeta) => void;
-  switchToRemoteProject: (environmentId: string, remotePath: string) => Promise<void>;
+  /** `syncEnvironmentId`: the server the sync data was read from (fallback when `environmentId` is unknown here). */
+  switchToRemoteProject: (environmentId: string, remotePath: string, syncEnvironmentId: string) => Promise<void>;
   switchToThread: (threadId: string, environmentId: string) => void;
   /**
    * Merge the server copy of the project's whiteboard into the local one (remote may be null) and
@@ -570,7 +571,7 @@ export class ProfileSync {
             normalizeRemotePath(remoteActive.remotePath) !== normalizeRemotePath(remoteProj?.remotePath ?? '')
           ) {
             this.deps.log(`profile sync: switching to ${remoteActive.remotePath} from ${remoteActive.updatedBy}`);
-            await this.deps.switchToRemoteProject(remoteActive.environmentId || env.environmentId, remoteActive.remotePath);
+            await this.deps.switchToRemoteProject(remoteActive.environmentId || env.environmentId, remoteActive.remotePath, env.environmentId);
           }
           const shown = this.deps.getShownThread();
           if (remoteActive.threadId && remoteActive.threadId !== shown?.threadId) {

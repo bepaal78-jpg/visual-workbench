@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowRightLeft, ChevronDown, CircleHelp, Crosshair, MessageSquare, Monitor, MonitorSmartphone, PanelBottom, PenTool, Pin, PinOff, Play, RotateCw, Settings, Smartphone, Square } from 'lucide-react';
 import { formatHotkeyParts, resolveAllHotkeys } from '@visual-workbench/core';
 import { useWorkbenchState, type UltrawideArrangement } from '../state/WorkbenchContext';
@@ -15,7 +15,7 @@ import { setWorkbenchPage, useWorkbenchPage, type WorkbenchPage } from '../state
 import { DetachMenu } from './DetachButton';
 import { UpdateBadge } from './UpdateBadge';
 import { PANEL_LABELS, usePanelVisibility, type PanelKey } from '../state/panelVisibility';
-import { Badge, Button, IconButton, ProjectMonogram, Select, StatusDot } from './ui';
+import { Badge, Button, IconButton, NoProjectIcon, ProjectMonogram, Select, StatusDot } from './ui';
 
 export function HeaderBar({
   onShowShortcuts,
@@ -43,7 +43,15 @@ export function HeaderBar({
   const followHint = state.projectFollowHint ?? null;
   const pinned = state.config.projectFollowMode === 'pinned';
   const [projectsOpen, setProjectsOpen] = useState(false);
+  // The chat column (e.g. "Open another project") opens the same switcher.
+  useEffect(() => {
+    const open = () => setProjectsOpen(true);
+    window.addEventListener('wb:open-projects', open);
+    return () => window.removeEventListener('wb:open-projects', open);
+  }, []);
   const { config, devServer } = state;
+  // "Project follows the open chat" only applies to the T3 chat; other tools never switch projects.
+  const followsChat = !config.chatTool || config.chatTool === 't3';
   const hotkeys = resolveAllHotkeys(config.hotkeys);
   const markHotkeyLabel = formatHotkeyParts(hotkeys.toggleAnnotate).join('+');
   const cancelHotkeyLabel = formatHotkeyParts(hotkeys.cancelAnnotate).join('+');
@@ -81,7 +89,7 @@ export function HeaderBar({
           variant="subtle"
           size="md"
           data-projects-trigger
-          icon={<ProjectMonogram title={projectLabel || 'Projekt'} />}
+          icon={projectLabel ? <ProjectMonogram title={projectLabel} /> : <NoProjectIcon size={15} className="text-muted" />}
           trailing={<ChevronDown size={14} className="text-muted" />}
           onClick={() => setProjectsOpen((o) => !o)}
           title={remote ? `${projectLabel} · ${remote.label} (${remote.remotePath})` : config.projectPath || 'Projekt wählen oder erstellen'}
@@ -94,19 +102,21 @@ export function HeaderBar({
         </Button>
         <ProjectSwitcherPopover open={projectsOpen} onClose={() => setProjectsOpen(false)} />
 
-        {/* project follows the open chat – or stays pinned */}
-        <IconButton
-          size="md"
-          active={pinned}
-          label={
-            pinned
-              ? 'Projekt angepinnt – Chats wechseln das Projekt nicht. Klicken: Projekt folgt wieder dem Chat.'
-              : 'Projekt folgt dem offenen Chat (außer ein Dev-Server läuft). Klicken: Projekt anpinnen.'
-          }
-          onClick={() => void updateConfig({ projectFollowMode: pinned ? 'follow' : 'pinned' })}
-        >
-          {pinned ? <Pin size={13} /> : <PinOff size={13} />}
-        </IconButton>
+        {/* project follows the open T3 chat – or stays pinned */}
+        {followsChat && (
+          <IconButton
+            size="md"
+            active={pinned}
+            label={
+              pinned
+                ? 'Projekt angepinnt – Chats wechseln das Projekt nicht. Klicken: Projekt folgt wieder dem Chat.'
+                : 'Projekt folgt dem offenen Chat (außer ein Dev-Server läuft). Klicken: Projekt anpinnen.'
+            }
+            onClick={() => void updateConfig({ projectFollowMode: pinned ? 'follow' : 'pinned' })}
+          >
+            {pinned ? <Pin size={13} /> : <PinOff size={13} />}
+          </IconButton>
+        )}
 
         {/* Multi-app / target switcher when several apps/scripts are detected */}
         {targets.length > 1 && (

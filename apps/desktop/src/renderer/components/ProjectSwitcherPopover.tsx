@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { Folder, FolderPlus, Pin, PinOff, Plus, RefreshCw, Search } from 'lucide-react';
+import { Folder, FolderPlus, Pin, PinOff, Plus, RefreshCw, Search, Server } from 'lucide-react';
+import { openServerDialog } from './servers/ServerPanels';
 import type { KnownProjectEntry } from '@visual-workbench/core';
 import { useWorkbenchState } from '../state/WorkbenchContext';
 import { cn } from '../lib/format';
@@ -30,6 +31,7 @@ interface ProjectSwitcherPopoverProps {
 
 type Item =
   | { kind: 'add' }
+  | { kind: 'server' }
   | { kind: 'create' }
   | { kind: 'all' }
   | { kind: 'project'; entry: KnownProjectEntry };
@@ -83,7 +85,7 @@ export function ProjectSwitcherPopover({ open, onClose }: ProjectSwitcherPopover
       : [...matches].sort(
           (x, y) => Number(pinnedSet.has(y.path.toLowerCase())) - Number(pinnedSet.has(x.path.toLowerCase())),
         );
-    const head: Item[] = q ? [] : [{ kind: 'add' }, { kind: 'create' }, { kind: 'all' }];
+    const head: Item[] = q ? [] : [{ kind: 'add' }, { kind: 'server' }, { kind: 'create' }, { kind: 'all' }];
     return [...head, ...sorted.map((entry) => ({ kind: 'project' as const, entry }))];
   }, [projects, query, pinnedSet]);
 
@@ -114,6 +116,10 @@ export function ProjectSwitcherPopover({ open, onClose }: ProjectSwitcherPopover
       case 'add':
         onClose();
         void openProjectDialog();
+        return;
+      case 'server':
+        onClose();
+        openServerDialog();
         return;
       case 'create':
         setCreating((c) => !c);
@@ -195,6 +201,9 @@ export function ProjectSwitcherPopover({ open, onClose }: ProjectSwitcherPopover
           };
           if (item.kind === 'add') {
             return <MenuRow key="add" {...common} icon={<FolderPlus className="size-4" />} label="Projekt hinzufügen" />;
+          }
+          if (item.kind === 'server') {
+            return <MenuRow key="server" {...common} icon={<Server className="size-4" />} label="Projekt auf einem Server öffnen" />;
           }
           if (item.kind === 'create') {
             return <MenuRow key="create" {...common} icon={<Plus className="size-4" />} label="Neues Projekt erstellen" />;

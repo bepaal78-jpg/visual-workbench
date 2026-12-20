@@ -283,6 +283,8 @@ export interface SshEnvironment {
   port: number;
   /** Set when `host` is a fallback address (Tailscale): known_hosts entry of the original host. */
   hostKeyAlias?: string;
+  /** Private key file (servers added in the Workbench); otherwise ssh's defaults / agent are used. */
+  identityFile?: string;
 }
 
 export function sshEnvironmentsFrom(catalog: DesktopCatalog): SshEnvironment[] {
@@ -316,6 +318,16 @@ export function setExtraSshEnvironmentsFile(file: string): void {
   extraEnvironmentsFile = file;
 }
 
+export function extraSshEnvironmentsFile(): string | null {
+  return extraEnvironmentsFile;
+}
+
+/** SSH profiles of T3 desktop only (read-only for the Workbench). */
+export async function listT3SshEnvironments(): Promise<SshEnvironment[]> {
+  const catalog = await readDesktopCatalog().catch(() => null);
+  return catalog ? sshEnvironmentsFrom(catalog) : [];
+}
+
 export function readExtraSshEnvironments(): SshEnvironment[] {
   if (!extraEnvironmentsFile || !existsSync(extraEnvironmentsFile)) return [];
   try {
@@ -333,6 +345,7 @@ export function readExtraSshEnvironments(): SshEnvironment[] {
         host,
         user: str(e['user'])?.trim() || 'root',
         port: Number.isInteger(port) && port > 0 ? port : 22,
+        ...(str(e['identityFile'])?.trim() ? { identityFile: str(e['identityFile'])!.trim() } : {}),
       });
     }
     return out;
@@ -396,7 +409,7 @@ function learnFallback(env: SshEnvironment): void {
   const ssh = process.platform === 'win32' ? path.join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'OpenSSH', 'ssh.exe') : 'ssh';
   execFile(
     existsSync(ssh) ? ssh : 'ssh',
-    ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-p', String(env.port), `${env.user}@${env.host}`, 'tailscale ip -4 2>/dev/null | head -1'],
+    ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', ...(env.identityFile ? ['-o', 'IdentitiesOnly=yes', '-i', env.identityFile] : []), '-p', String(env.port), `${env.user}@${env.host}`, 'tailscale ip -4 2>/dev/null | head -1'],
     { windowsHide: true, timeout: 20_000 },
     (err, stdout) => {
       const ip = String(stdout ?? '').trim();

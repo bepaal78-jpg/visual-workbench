@@ -50,23 +50,34 @@ function readBody(req: IncomingMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
+    let tooLarge = false;
     req.on('data', (chunk: Buffer) => {
+      if (tooLarge) return; // drain and discard; the socket is closed after the 413 reply
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
+        tooLarge = true;
+        chunks.length = 0;
         reject(new HttpError(413, 'Request body too large'));
-        req.destroy();
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (tooLarge) return;
       const text = Buffer.concat(chunks).toString('utf8').trim();
       if (!text) return resolve({});
+      let parsed: unknown;
       try {
-        resolve(JSON.parse(text));
+        parsed = JSON.parse(text);
       } catch {
         reject(new HttpError(400, 'Invalid JSON body'));
+        return;
       }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        reject(new HttpError(400, 'JSON body must be an object'));
+        return;
+      }
+      resolve(parsed);
     });
     req.on('error', reject);
   });
@@ -85,7 +96,7 @@ function asMaxWidth(v: unknown): number | undefined {
   if (v === undefined || v === null || v === '') return undefined;
   const n = Number(v);
   if (!Number.isFinite(n) || n < 64) throw new HttpError(400, 'maxWidth must be a number >= 64');
-  return Math.round(n);
+  return Math.min(4096, Math.round(n));
 }
 
 function isLocalHost(host: string | undefined, port: number): boolean {
@@ -97,6 +108,27 @@ function isLocalHost(host: string | undefined, port: number): boolean {
 function isAllowedOrigin(origin: string | undefined): boolean {
   // Node/MCP clients send no Origin. Reject any browser Origin header (CSRF / DNS rebinding).
   return !origin;
+}
+
+/** Browsers send Sec-Fetch-Site / Referer even on no-cors GETs without Origin: reject any cross-site browser request. */
+function isBrowserCrossSite(req: IncomingMessage, port: number): boolean {
+  const site = req.headers['sec-fetch-site'];
+  if (typeof site === 'string' && site !== 'none' && site !== 'same-origin') return true;
+  const referer = req.headers.referer;
+  if (typeof referer === 'string' && referer) {
+    try {
+      const u = new URL(referer);
+      if (!isLocalHost(u.host, port) || (u.port && Number(u.port) !== port)) return true;
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
+
+function inUnit(n: number): boolean {
+  return n >= 0 && n <= 1;
 }
 
 export interface WorkbenchRpcServerOptions {
@@ -168,7 +200,7 @@ export class WorkbenchRpcServer {
     });
   }
 
-  private send(res: ServerResponse, status: number, body: unknown): void {
+  private send(res: ServerResponse, status: number, body: unknown, close = false): void {
     if (res.headersSent) return;
     const json = JSON.stringify(body ?? null);
     res.writeHead(status, {
@@ -176,24 +208,35 @@ export class WorkbenchRpcServer {
       'Content-Length': Buffer.byteLength(json),
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
+      ...(close ? { Connection: 'close' } : {}),
     });
-    res.end(json);
+    res.end(json, close ? () => res.socket?.destroy() : undefined);
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     try {
       if (!isLocalHost(req.headers.host, this.getPort())) throw new HttpError(403, 'Forbidden host');
       if (!isAllowedOrigin(req.headers.origin)) throw new HttpError(403, 'Forbidden origin');
+      if (isBrowserCrossSite(req, this.getPort())) throw new HttpError(403, 'Forbidden cross-site request');
       const expectedToken = process.env['WORKBENCH_RPC_TOKEN'];
       if (expectedToken && req.headers['x-workbench-token'] !== expectedToken && req.headers.authorization !== `Bearer ${expectedToken}`) {
         throw new HttpError(401, 'Unauthorized RPC request');
       }
       const method = (req.method ?? 'GET').toUpperCase();
       if (method === 'OPTIONS') throw new HttpError(405, 'CORS is not supported');
+      if (method !== 'GET' && method !== 'POST') throw new HttpError(405, `Method ${method} is not allowed`);
       if (method === 'POST' && (!req.headers['content-type'] || !/^application\/json\b/i.test(req.headers['content-type']))) {
         throw new HttpError(415, 'Content-Type must be application/json');
       }
-      const url = new URL(req.url ?? '/', `http://127.0.0.1:${this.getPort()}`);
+      const rawUrl = req.url ?? '/';
+      if (!/^\/(?!\/)/.test(rawUrl) && rawUrl !== '/') throw new HttpError(400, 'Invalid request target');
+      let url: URL;
+      try {
+        url = new URL(rawUrl, `http://127.0.0.1:${this.getPort()}`);
+        decodeURIComponent(url.pathname);
+      } catch {
+        throw new HttpError(400, 'Invalid URL');
+      }
       const route = url.pathname.replace(/\/+$/, '') || '/';
       const query = Object.fromEntries(url.searchParams.entries());
       const body = (method === 'POST' ? await readBody(req) : {}) as Record<string, unknown>;
@@ -204,7 +247,7 @@ export class WorkbenchRpcServer {
       this.send(res, 200, result);
     } catch (err) {
       const status = err instanceof HttpError ? err.status : 500;
-      this.send(res, status, { error: (err as Error).message || String(err) });
+      this.send(res, status, { error: (err as Error).message || String(err) }, status === 413);
     }
   }
 
@@ -242,7 +285,11 @@ export class WorkbenchRpcServer {
         if (!r || [r.x, r.y, r.width, r.height].some((n) => typeof n !== 'number' || !Number.isFinite(n))) {
           throw new HttpError(400, 'rect {x,y,width,height} (normalized 0..1) is required');
         }
+        if (!inUnit(r.x) || !inUnit(r.y) || !inUnit(r.width) || !inUnit(r.height) || r.x + r.width > 1.0001 || r.y + r.height > 1.0001) {
+          throw new HttpError(400, 'rect values must be normalized to 0..1 and stay inside the surface');
+        }
         if (typeof payload.comment !== 'string' || !payload.comment.trim()) throw new HttpError(400, 'comment is required');
+        if (payload.comment.length > 4000) throw new HttpError(400, 'comment: max 4000 characters');
         return this.api.addAiAnnotation(payload);
       }
       case '/versions': {
@@ -318,6 +365,7 @@ export class WorkbenchRpcServer {
           if (v === undefined || v === null) return undefined;
           if (!Array.isArray(v)) throw new HttpError(400, `${k} must be an array`);
           if (v.length > 400) throw new HttpError(400, `${k}: max 400 entries`);
+          if (k !== 'deleteIds' && v.some((x) => !x || typeof x !== 'object' || Array.isArray(x))) throw new HttpError(400, `${k}: every entry must be an object`);
           return v;
         };
         const nodes = arr('nodes');
@@ -361,7 +409,8 @@ export class WorkbenchRpcServer {
         if (raw && typeof raw === 'object') {
           const c = raw as Record<string, unknown>;
           claim = {};
-          for (const k of ['x', 'y', 'w', 'h'] as const) if (n(c[k]) !== undefined) claim[k] = n(c[k])!;
+          for (const k of ['x', 'y'] as const) if (n(c[k]) !== undefined) claim[k] = Math.max(-1e6, Math.min(1e6, n(c[k])!));
+          for (const k of ['w', 'h'] as const) if (n(c[k]) !== undefined) claim[k] = Math.max(1, Math.min(1e5, n(c[k])!));
           if (Array.isArray(c['ids'])) claim.ids = c['ids'].filter((x): x is string => typeof x === 'string').slice(0, 400);
           if (typeof c['label'] === 'string') claim.label = c['label'].slice(0, 80);
         }
@@ -380,7 +429,7 @@ export class WorkbenchRpcServer {
         const raw = input['timeoutMs'];
         const timeoutMs = raw === undefined ? undefined : Number(raw);
         if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs < 0)) throw new HttpError(400, 'timeoutMs must be a positive number');
-        return this.api.waitForReload(timeoutMs);
+        return this.api.waitForReload(timeoutMs === undefined ? undefined : Math.min(timeoutMs, 120000));
       }
       default:
         throw new HttpError(404, `Unknown endpoint ${route}`);

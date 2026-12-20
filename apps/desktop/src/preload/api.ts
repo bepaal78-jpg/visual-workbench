@@ -29,6 +29,11 @@ import type {
   ChatTermEvent,
   ChatTermInfo,
   ChatToolDetection,
+  WorkbenchServer,
+  WorkbenchServerInput,
+  ServerTestResult,
+  ServerDirListing,
+  ServerPickFolderRequest,
 } from '@visual-workbench/core' with { 'resolution-mode': 'import' };
 
 export type Unsubscribe = () => void;
@@ -294,6 +299,16 @@ export interface WorkbenchApi {
   focusChatTerm?(id: string | null): Promise<void>;
   killChatTerm?(id: string): Promise<void>;
   onChatTerm?(cb: (event: ChatTermEvent) => void): Unsubscribe;
+  /** SSH servers: added in the Workbench plus T3 Code's connections. Optional: older preloads lack them. */
+  listServers?(): Promise<WorkbenchServer[]>;
+  saveServer?(input: WorkbenchServerInput): Promise<WorkbenchServer>;
+  removeServer?(id: string): Promise<void>;
+  /** Tests an unsaved server (input) or a saved one (id string). */
+  testServer?(input: WorkbenchServerInput | string): Promise<ServerTestResult>;
+  listServerDirs?(id: string, dir: string): Promise<ServerDirListing>;
+  openServerFolder?(id: string, dir: string): Promise<ActionResult>;
+  /** A folder could not be opened as one project (workspace with many repos): let the user pick inside it. */
+  onServerPickFolder?(cb: (req: ServerPickFolderRequest) => void): Unsubscribe;
 }
 
 export interface WhiteboardInfo {

@@ -87,4 +87,11 @@ export const IPC_CHANNELS = {
   CHAT_TERM_FOCUS: 'workbench:chat-term:focus',
   CHAT_TERM_KILL: 'workbench:chat-term:kill',
   CHAT_TERM_EVENT: 'workbench:chat-term:event',
+  SERVERS_LIST: 'workbench:servers:list',
+  SERVERS_SAVE: 'workbench:servers:save',
+  SERVERS_REMOVE: 'workbench:servers:remove',
+  SERVERS_TEST: 'workbench:servers:test',
+  SERVERS_LIST_DIRS: 'workbench:servers:list-dirs',
+  SERVERS_OPEN: 'workbench:servers:open',
+  SERVERS_PICK_FOLDER: 'workbench:servers:pick-folder',
 } as const;

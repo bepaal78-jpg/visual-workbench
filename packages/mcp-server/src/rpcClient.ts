@@ -65,7 +65,10 @@ export class WorkbenchRpcError extends Error {
 
 export function resolveRpcBaseUrl(env: NodeJS.ProcessEnv = process.env): string {
   const fromEnv = env['WORKBENCH_RPC_URL']?.trim();
-  return (fromEnv || `http://127.0.0.1:${DEFAULT_WORKBENCH_RPC_PORT}`).replace(/\/+$/, '');
+  if (fromEnv) return fromEnv.replace(/\/+$/, '');
+  const port = Number(env['WORKBENCH_RPC_PORT']?.trim());
+  const usePort = Number.isInteger(port) && port > 0 && port < 65536 ? port : DEFAULT_WORKBENCH_RPC_PORT;
+  return `http://127.0.0.1:${usePort}`;
 }
 
 export class WorkbenchRpcClient implements WorkbenchRpcApi {

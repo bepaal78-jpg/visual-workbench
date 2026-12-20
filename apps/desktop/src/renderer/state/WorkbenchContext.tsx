@@ -375,10 +375,10 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   const notify = useCallback(
     (tone: Toast['tone'], text: string) => {
       const id = ++toastSeq.current;
+      // ToastItem owns the auto-dismiss timer (one timer per toast, cleared on unmount).
       setToasts((t) => [...t.slice(-3), { id, tone, text }]);
-      window.setTimeout(() => dismissToast(id), tone === 'error' ? 7000 : 3500);
     },
-    [dismissToast],
+    [],
   );
 
   const run = useCallback(
@@ -586,8 +586,14 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     [setCustomDevices],
   );
   const removeCustomDevice = useCallback(
-    (id: string) => setCustomDevices((list) => list.filter((d) => d.id !== id)),
-    [setCustomDevices],
+    (id: string) => {
+      setCustomDevices((list) => list.filter((d) => d.id !== id));
+      // Deleting the active preset falls back to the first built-in phone instead of a dangling id.
+      if (stateRef.current?.config.activeMobileProfileId === id) {
+        void updateConfig({ activeMobileProfileId: BUILTIN_MOBILE_PRESETS[0]!.id });
+      }
+    },
+    [setCustomDevices, updateConfig],
   );
   const allMobileProfiles = useMemo(() => [...BUILTIN_MOBILE_PRESETS, ...customDevices], [customDevices]);
 

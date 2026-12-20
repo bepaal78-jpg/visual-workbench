@@ -121,7 +121,7 @@ export function localSpawnSpec(
 }
 
 /** How to start a tool for a server project (ssh -tt into the project folder). */
-export function remoteSpawnSpec(toolId: string, env: Pick<SshEnvironment, 'host' | 'user' | 'port' | 'hostKeyAlias'>, remotePath: string, custom: string, exe: string | null, localCwd: string): SpawnSpec | null {
+export function remoteSpawnSpec(toolId: string, env: Pick<SshEnvironment, 'host' | 'user' | 'port' | 'hostKeyAlias' | 'identityFile'>, remotePath: string, custom: string, exe: string | null, localCwd: string): SpawnSpec | null {
   const def = chatToolById(toolId);
   if (!def || def.kind !== 'terminal') return null;
   const cmd = posixToolCommand(toolId, exe, custom);

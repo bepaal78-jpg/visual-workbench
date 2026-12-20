@@ -39,7 +39,7 @@ describe('hotkeys', () => {
   });
 
   it('formats labels for display and keeps empty overrides disabled', () => {
-    assert.deepEqual(formatHotkeyParts('Ctrl+Shift+R'), ['Strg', 'Shift', 'R']);
+    assert.deepEqual(formatHotkeyParts('Ctrl+Shift+R'), ['Strg', 'Umschalt', 'R']);
     assert.deepEqual(formatHotkeyParts('Ctrl+,', true), ['Cmd', ',']);
     assert.equal(hasHotkeyModifier('Ctrl+M'), true);
     assert.equal(hasHotkeyModifier('F2'), true);

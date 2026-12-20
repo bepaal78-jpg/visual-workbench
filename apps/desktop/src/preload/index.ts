@@ -4,7 +4,7 @@
  */
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import type { IPC_CHANNELS as CoreIpcChannels } from '@visual-workbench/core' with { 'resolution-mode': 'import' };
-import type { ChatTermEvent } from '@visual-workbench/core' with { 'resolution-mode': 'import' };
+import type { ChatTermEvent, ServerPickFolderRequest } from '@visual-workbench/core' with { 'resolution-mode': 'import' };
 import type { AdbStreamEvent, AiActivityView, AppUpdateState, ChatEvent, DetachablePanel, NativeDockView, PreviewFreezeEvent, T3EmbedState, T3SyncState, Unsubscribe, VersionView, WhiteboardEvent, WorkbenchApi } from './api.js';
 
 /**
@@ -94,6 +94,13 @@ const IPC: typeof CoreIpcChannels = {
   CHAT_TERM_FOCUS: 'workbench:chat-term:focus',
   CHAT_TERM_KILL: 'workbench:chat-term:kill',
   CHAT_TERM_EVENT: 'workbench:chat-term:event',
+  SERVERS_LIST: 'workbench:servers:list',
+  SERVERS_SAVE: 'workbench:servers:save',
+  SERVERS_REMOVE: 'workbench:servers:remove',
+  SERVERS_TEST: 'workbench:servers:test',
+  SERVERS_LIST_DIRS: 'workbench:servers:list-dirs',
+  SERVERS_OPEN: 'workbench:servers:open',
+  SERVERS_PICK_FOLDER: 'workbench:servers:pick-folder',
 };
 
 function subscribe<T>(channel: string, cb: (payload: T) => void): Unsubscribe {
@@ -192,6 +199,13 @@ const api: WorkbenchApi = {
   focusChatTerm: (id) => invoke(IPC.CHAT_TERM_FOCUS, id),
   killChatTerm: (id) => invoke(IPC.CHAT_TERM_KILL, id),
   onChatTerm: (cb) => subscribe<ChatTermEvent>(IPC.CHAT_TERM_EVENT, cb),
+  listServers: () => invoke(IPC.SERVERS_LIST),
+  saveServer: (input) => invoke(IPC.SERVERS_SAVE, input),
+  removeServer: (id) => invoke(IPC.SERVERS_REMOVE, id),
+  testServer: (input) => invoke(IPC.SERVERS_TEST, input),
+  listServerDirs: (id, dir) => invoke(IPC.SERVERS_LIST_DIRS, id, dir),
+  openServerFolder: (id, dir) => invoke(IPC.SERVERS_OPEN, id, dir),
+  onServerPickFolder: (cb) => subscribe<ServerPickFolderRequest>(IPC.SERVERS_PICK_FOLDER, cb),
 
   getChatHistory: () => invoke(IPC.CHAT_HISTORY),
   sendChatMessage: (payload) => invoke(IPC.CHAT_SEND, payload),
