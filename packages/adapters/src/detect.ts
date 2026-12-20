@@ -315,8 +315,9 @@ async function detectSingleDir(projectPath: string): Promise<ProjectDetection> {
     };
   }
   if ((await exists(path.join(projectPath, 'index.html'))) || (await exists(path.join(projectPath, 'public', 'index.html')))) {
-    // Vite happily serves plain HTML and gives us full-page reload on save.
-    return result('web-generic', 'static index.html', pm, 'npx --yes vite --port 8080 --strictPort', 'http://localhost:8080');
+    // Built-in live server: no npm install, no download of vite on first start.
+    const rootArg = (await exists(path.join(projectPath, 'index.html'))) ? '' : ' --root public';
+    return result('web-generic', 'static index.html', pm, `wb-serve${rootArg} --port 8080`, 'http://localhost:8080');
   }
 
   return {
@@ -460,7 +461,9 @@ export async function readWorkbenchProjectFile(projectPath: string): Promise<Pro
   const pm = await detectPackageManager(projectPath);
   const cwd = typeof file.cwd === 'string' && file.cwd.trim() ? file.cwd.trim() : '';
   // `cwd` is expressed as a `cd` prefix so the command also works for the single-target path.
-  const dev = cwd ? `cd "${cwd.replace(/"/g, '')}" && ${file.dev.trim()}` : file.dev.trim();
+  // `cd /d` lets cmd.exe switch drives too (cwd "D:\\app" from a project on C:); POSIX shells never see a drive path.
+  const cdCmd = cwd && /^[A-Za-z]:[\\/]/.test(cwd) ? 'cd /d' : 'cd';
+  const dev = cwd ? `${cdCmd} "${cwd.replace(/"/g, '')}" && ${file.dev.trim()}` : file.dev.trim();
   return {
     ...result(framework, `${WORKBENCH_PROJECT_FILE}`, pm, dev, url),
     mobileUrl: mobile ? withSlash(mobile) : url ? withSlash(url) : null,

@@ -95,7 +95,7 @@ export class ProjectCatalog {
     // 2) Recent workbench projects
     for (const p of recentProjects) {
       add({
-        id: `recent:${path.basename(p)}`,
+        id: `recent:${p.toLowerCase()}`,
         title: path.basename(p) || p,
         path: p,
         source: 'recent',
@@ -117,7 +117,7 @@ export class ProjectCatalog {
         const full = path.join(root, name);
         if (isDirectory(full) && looksLikeProject(full)) {
           add({
-            id: `disc:${name}`,
+            id: `disc:${full.toLowerCase()}`,
             title: name,
             path: full,
             source: 'discovered',
@@ -126,10 +126,10 @@ export class ProjectCatalog {
       }
     }
 
-    // Quick framework detection for up to 24 entries so UI badges are informative.
-    const entries = [...byPath.values()].slice(0, 30);
+    // Quick framework detection for the first 24 entries so UI badges are informative; the rest stay listed.
+    const entries = [...byPath.values()];
     await Promise.all(
-      entries.map(async (e) => {
+      entries.slice(0, 24).map(async (e) => {
         if (e.framework) return;
         try {
           const det = await detectProject(e.path);
@@ -145,10 +145,18 @@ export class ProjectCatalog {
   }
 
   async createProject(input: CreateProjectInput): Promise<string> {
-    const cleanName = input.name.trim().replace(/[<>:"/\\|?*]+/g, '-');
-    if (!cleanName) throw new Error('Projektname darf nicht leer sein');
+    const cleanName = String(input.name ?? '')
+      .trim()
+      .replace(/[<>:"/\\|?*\x00-\x1f]+/g, '-')
+      .replace(/[. ]+$/, '');
+    if (!cleanName || /^\.+$/.test(cleanName)) throw new Error('Projektname darf nicht leer sein');
+    // Windows device names cannot be used as folder names (CON, NUL, COM1 …, also with an extension).
+    if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(cleanName)) throw new Error(`„${cleanName}“ ist unter Windows als Ordnername reserviert.`);
     const baseDir = path.resolve(input.parentDir?.trim() || path.join(os.homedir(), 'Documents', 'Projekte'));
     const targetDir = path.join(baseDir, cleanName);
+    const inside = path.relative(baseDir, targetDir);
+    if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) throw new Error('Ungültiger Projektname.');
+    const html = escapeHtml(cleanName);
     if (existsSync(targetDir)) throw new Error(`Ordner existiert bereits: ${targetDir}`);
 
     mkdirSync(targetDir, { recursive: true });
@@ -158,11 +166,11 @@ export class ProjectCatalog {
       writeFileSync(
         path.join(targetDir, 'index.html'),
         `<!doctype html>
-<html lang="de">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>${cleanName}</title>
+    <title>${html}</title>
     <style>
       body { margin: 0; font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; display: grid; place-items: center; min-height: 100vh; }
       .card { max-width: 440px; padding: 24px; border-radius: 16px; background: #1e293b; border: 1px solid #334155; }
@@ -171,9 +179,9 @@ export class ProjectCatalog {
   </head>
   <body>
     <main class="card">
-      <h1>${cleanName}</h1>
-      <p>Bereit für Live-Bearbeitung in der Visual Workbench.</p>
-      <button type="button" onclick="this.textContent='Geklickt!'">Test-Button</button>
+      <h1>${html}</h1>
+      <p>Ready for live editing in Visual Workbench.</p>
+      <button type="button" onclick="this.textContent='Clicked!'">Test button</button>
     </main>
   </body>
 </html>
@@ -196,6 +204,25 @@ export class ProjectCatalog {
           2,
         ),
       );
+      // Minimal runnable app: `npm install` then `npm run dev` (the Workbench runs both on first start).
+      mkdirSync(path.join(targetDir, 'src'), { recursive: true });
+      writeFileSync(
+        path.join(targetDir, 'index.html'),
+        `<!doctype html>\n<html lang="en">\n  <head>\n    <meta charset="UTF-8" />\n    <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n    <title>${html}</title>\n  </head>\n  <body>\n    <div id="root"></div>\n    <script type="module" src="/src/main.jsx"></script>\n  </body>\n</html>\n`,
+      );
+      writeFileSync(
+        path.join(targetDir, 'vite.config.js'),
+        `import { defineConfig } from 'vite';\nimport react from '@vitejs/plugin-react';\n\nexport default defineConfig({ plugins: [react()] });\n`,
+      );
+      writeFileSync(
+        path.join(targetDir, 'src', 'main.jsx'),
+        `import { StrictMode } from 'react';\nimport { createRoot } from 'react-dom/client';\nimport App from './App.jsx';\n\ncreateRoot(document.getElementById('root')).render(\n  <StrictMode>\n    <App />\n  </StrictMode>,\n);\n`,
+      );
+      writeFileSync(
+        path.join(targetDir, 'src', 'App.jsx'),
+        `import { useState } from 'react';\n\nexport default function App() {\n  const [count, setCount] = useState(0);\n  return (\n    <main style={{ fontFamily: 'system-ui, sans-serif', padding: 32 }}>\n      <h1>${html.replace(/[{}`$\\]/g, '')}</h1>\n      <button onClick={() => setCount((c) => c + 1)}>Clicked {count} times</button>\n    </main>\n  );\n}\n`,
+      );
+      writeFileSync(path.join(targetDir, '.gitignore'), 'node_modules\ndist\n');
     }
 
     await new Promise<void>((resolve) => {
@@ -203,10 +230,14 @@ export class ProjectCatalog {
     });
 
     this.registerT3Project({
-      id: `t3:${cleanName.toLowerCase()}`,
+      id: `t3:${targetDir.toLowerCase()}`,
       title: cleanName,
       path: targetDir,
     });
     return targetDir;
   }
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 }

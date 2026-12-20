@@ -192,12 +192,14 @@ export function TerminalChat({ toolId, active, restartToken }: { toolId: string;
     );
   };
 
+  // A local Windows terminal (path like C:\…) needs the Windows install line; servers keep the POSIX one.
+  const installCmd = (/^[A-Za-z]:\\/.test(where) || (!where && navigator.platform.startsWith('Win')) ? def?.installWin : undefined) ?? def?.install;
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-black">
       <div ref={hostRef} data-no-i18n className="wb-term min-h-0 flex-1 overflow-hidden px-2 pt-1.5" title={where || undefined} />
       {status.kind === 'exited' && (
         <div className="flex shrink-0 items-center gap-2 border-t border-line bg-surface px-3 py-2 text-[12.5px] text-muted">
-          <span className="min-w-0 flex-1 truncate">
+          <span className="min-w-0 flex-1 truncate" title={status.code !== null && status.code !== 0 ? `Code ${status.code}` : undefined}>
             {status.code !== null && status.code !== 0 ? `${def?.name ?? toolId} wurde beendet (Code ${status.code}).` : `${def?.name ?? toolId} wurde beendet.`}
           </span>
           <Button size="sm" icon={<RotateCw size={13} />} onClick={() => void start(true)}>
@@ -210,14 +212,14 @@ export function TerminalChat({ toolId, active, restartToken }: { toolId: string;
           <div className="flex max-w-sm flex-col items-center gap-3 text-center">
             <TerminalSquare size={22} className="text-muted" />
             <div className="text-[13.5px] font-semibold text-fg">{status.detail}</div>
-            {def?.install && (
+            {installCmd && (
               <button
                 type="button"
-                onClick={() => copyInstall(def.install!)}
+                onClick={() => copyInstall(installCmd)}
                 className="group flex max-w-full items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-left font-mono text-[12px] text-fg hover:border-line-strong"
                 data-no-i18n
               >
-                <span className="min-w-0 truncate">{def.install}</span>
+                <span className="min-w-0 truncate">{installCmd}</span>
                 <Copy size={13} className="shrink-0 text-muted group-hover:text-fg" />
               </button>
             )}

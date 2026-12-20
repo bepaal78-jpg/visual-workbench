@@ -216,7 +216,8 @@ function main(): void {
     try {
       watchers.push(
         watch(p, { recursive: true }, (_ev, name) => {
-          if (name && IGNORED.test(String(name))) return;
+          // The Workbench's own state file changes on every marker/config edit: not a page change.
+          if (name && (IGNORED.test(String(name)) || /(^|[\\/])\.t3workbench\.json$/.test(String(name)))) return;
           if (!timer) changedAt = Date.now();
           if (timer) clearTimeout(timer);
           timer = setTimeout(() => {

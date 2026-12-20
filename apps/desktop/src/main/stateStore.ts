@@ -114,8 +114,12 @@ function writeJsonText(file: string, text: string): void {
 }
 
 function mergeConfig(base: WorkbenchConfig, patch: WorkbenchConfigPatch | Partial<WorkbenchConfig> | undefined): WorkbenchConfig {
-  if (!patch) return base;
-  const { t3Code, hotkeys, ...rest } = patch;
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return base;
+  const { t3Code, ...rest } = patch;
+  // IPC input: anything but a plain object (null, array, string) counts as "no hotkey change".
+  const rawHotkeys = (patch as { hotkeys?: unknown }).hotkeys;
+  const hotkeys = rawHotkeys && typeof rawHotkeys === 'object' && !Array.isArray(rawHotkeys) ? (rawHotkeys as Record<string, string | undefined>) : undefined;
+  delete (rest as { hotkeys?: unknown }).hotkeys;
   const cleaned = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)) as Partial<WorkbenchConfig>;
   let nextHotkeys = base.hotkeys;
   if (hotkeys !== undefined) {
@@ -124,8 +128,8 @@ function mergeConfig(base: WorkbenchConfig, patch: WorkbenchConfigPatch | Partia
     } else {
       const merged = { ...(base.hotkeys ?? {}) } as Record<string, string>;
       for (const [k, v] of Object.entries(hotkeys)) {
-        if (v === undefined) delete merged[k];
-        else merged[k] = v;
+        if (v === undefined || v === null) delete merged[k];
+        else if (typeof v === 'string') merged[k] = v;
       }
       nextHotkeys = merged;
     }
@@ -133,7 +137,7 @@ function mergeConfig(base: WorkbenchConfig, patch: WorkbenchConfigPatch | Partia
   return {
     ...base,
     ...cleaned,
-    t3Code: { ...base.t3Code, ...(t3Code ?? {}) },
+    t3Code: { ...base.t3Code, ...(t3Code && typeof t3Code === 'object' ? t3Code : {}) },
     ...(nextHotkeys !== undefined ? { hotkeys: nextHotkeys } : {}),
   };
 }
@@ -150,8 +154,12 @@ function counterFromIds(annotations: UIAnnotation[]): Counters {
 }
 
 function clampRect(rect: AddAnnotationInput['rect']): AddAnnotationInput['rect'] {
-  const clamp = (n: number): number => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0);
-  return { x: clamp(rect.x), y: clamp(rect.y), width: clamp(rect.width), height: clamp(rect.height) };
+  const clamp = (n: unknown): number => (typeof n === 'number' && Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0);
+  const r = (rect && typeof rect === 'object' ? rect : {}) as Partial<Record<'x' | 'y' | 'width' | 'height', unknown>>;
+  const x = clamp(r.x);
+  const y = clamp(r.y);
+  // The box must stay inside the surface: x + width ≤ 1, y + height ≤ 1.
+  return { x, y, width: Math.min(clamp(r.width), 1 - x), height: Math.min(clamp(r.height), 1 - y) };
 }
 
 export interface StateStoreEvents {
@@ -256,7 +264,8 @@ export class StateStore extends EventEmitter<StateStoreEvents> {
     this.desktopCurrentUrl = '';
     this.mobileCurrentUrl = '';
     this.user.lastProjectPath = resolved;
-    this.user.recentProjects = [resolved, ...this.user.recentProjects.filter((p) => p !== resolved)].slice(0, 12);
+    const same = (p: string): boolean => (process.platform === 'win32' ? p.toLowerCase() === resolved.toLowerCase() : p === resolved);
+    this.user.recentProjects = [resolved, ...this.user.recentProjects.filter((p) => !same(p))].slice(0, 12);
     this.scheduleSave();
     this.emitChanged();
     this.emit('chat', this.getChat());
@@ -565,6 +574,7 @@ export class StateStore extends EventEmitter<StateStoreEvents> {
     this.annotations = this.annotations.filter((a) => a.id !== id);
     if (this.annotations.length === before) return false;
     this.deletedAnnotations[id] = Date.now();
+    this.dropLinksTo(new Set([id]));
     this.flush();
     this.emitChanged();
     return true;
@@ -576,9 +586,22 @@ export class StateStore extends EventEmitter<StateStoreEvents> {
     if (!removedIds.length) return 0;
     this.annotations = this.annotations.filter((a) => a.status !== 'resolved');
     for (const id of removedIds) this.deletedAnnotations[id] = now;
+    this.dropLinksTo(new Set(removedIds));
     this.flush();
     this.emitChanged();
     return removedIds.length;
+  }
+
+  /** Removes links that point at deleted annotations (no dangling "linked to [D2]"). */
+  private dropLinksTo(gone: Set<string>): void {
+    this.annotations = this.annotations.map((a) => {
+      if (!a.linkedIds?.some((l) => gone.has(l))) return a;
+      const linkedIds = a.linkedIds.filter((l) => !gone.has(l));
+      const next = { ...a, updatedAt: new Date().toISOString() };
+      if (linkedIds.length) next.linkedIds = linkedIds;
+      else delete next.linkedIds;
+      return next;
+    });
   }
 
   getDeletedAnnotations(): Record<string, number> {

@@ -72,16 +72,30 @@ export function normalizeServerInput(input: WorkbenchServerInput, opts: { checkK
     if (!user) user = host.slice(0, at);
     host = host.slice(at + 1);
   }
-  let port = Number(input?.port ?? 0) || 0;
-  const hp = /^([^:[\]]+):(\d{1,5})$/.exec(host);
+  const PORT_ERR = 'Der Port muss zwischen 1 und 65535 liegen.';
+  const rawPort = input?.port as unknown;
+  let port = 0;
+  if (rawPort !== undefined && rawPort !== null && rawPort !== '') {
+    port = Number(rawPort);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(PORT_ERR);
+  }
+  // "host:port", "[v6]:port" or "[v6]" typed into the address field.
+  const hp = /^\[([^\]]+)\](?::(\d+))?$/.exec(host) ?? /^([^:[\]]+):(\d+)$/.exec(host);
   if (hp) {
     host = hp[1]!;
-    // A port typed into the address wins over the default 22 of the port field.
-    if (!port || port === 22) port = Number(hp[2]);
+    if (hp[2] !== undefined) {
+      const typed = Number(hp[2]);
+      if (!Number.isInteger(typed) || typed < 1 || typed > 65535) throw new Error(PORT_ERR);
+      // A port typed into the address wins over the default 22 of the port field.
+      if (!port || port === 22) port = typed;
+    }
   }
   if (!port) port = 22;
   if (!host) throw new Error('Bitte die Adresse des Servers eintragen (IP oder Hostname).');
-  if (host.startsWith('-') || !HOST_RE.test(host)) throw new Error('Die Server-Adresse enthält ungültige Zeichen.');
+  // A colon is only valid inside an IPv6 address (at least two colons, hex digits).
+  const badColon = host.includes(':') && !/^[0-9A-Fa-f:.]+(%[A-Za-z0-9._-]+)?$/.test(host);
+  if (host.startsWith('-') || !HOST_RE.test(host) || /[[\]]/.test(host) || badColon || (host.includes(':') && host.split(':').length < 3))
+    throw new Error('Die Server-Adresse enthält ungültige Zeichen.');
   if (!user) user = 'root';
   if (user.startsWith('-') || !USER_RE.test(user)) throw new Error('Der Benutzername enthält ungültige Zeichen.');
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Der Port muss zwischen 1 und 65535 liegen.');
@@ -94,7 +108,7 @@ export function normalizeServerInput(input: WorkbenchServerInput, opts: { checkK
     } catch {
       /* missing */
     }
-    if (!ok) throw new Error(`Schlüsseldatei nicht gefunden: ${identityFile}`);
+    if (!ok) throw new Error(existsSync(identityFile) ? `Das ist ein Ordner, keine Schlüsseldatei: ${identityFile}` : `Schlüsseldatei nicht gefunden: ${identityFile}`);
   }
   const label = s(input?.label).slice(0, 60) || host;
   return { label, host, user, port, ...(identityFile ? { identityFile } : {}) };

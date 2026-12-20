@@ -18,6 +18,7 @@ import {
   type UIAnnotation,
   type WorkbenchConfig,
   type WorkbenchStateSnapshot,
+  translateText,
 } from '@visual-workbench/core';
 import {
   getWorkbenchApi,
@@ -375,6 +376,8 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   const notify = useCallback(
     (tone: Toast['tone'], text: string) => {
       const id = ++toastSeq.current;
+      // Electron wraps main-process errors ("Error invoking remote method 'x': Error: …"): show only the message.
+      text = text.replace(/Error invoking remote method '[^']+': (?:Error: )?/g, '');
       // ToastItem owns the auto-dismiss timer (one timer per toast, cleared on unmount).
       setToasts((t) => [...t.slice(-3), { id, tone, text }]);
     },
@@ -386,9 +389,10 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       try {
         return await fn();
       } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
+        const msg = (e instanceof Error ? e.message : String(e)).replace(/Error invoking remote method '[^']+': (?:Error: )?/g, '');
         console.error(`[workbench] ${label}`, e);
-        notify('error', `${label}: ${msg}`);
+        // Translate both halves on their own: the combined string matches no dictionary entry.
+        notify('error', `${translateText(label)}: ${translateText(msg)}`);
         return null;
       }
     },

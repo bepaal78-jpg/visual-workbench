@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, ChevronDown, FolderOpen, FolderSearch, LayoutGrid, Monitor, RotateCw, Server } from 'lucide-react';
 import { CHAT_TOOLS, chatToolById, type ChatToolDef, type ChatToolDetection } from '@visual-workbench/core';
 import { useWorkbenchState } from '../../state/WorkbenchContext';
@@ -174,11 +175,24 @@ function NoProject({ def, onOpenFolder }: { def: ChatToolDef; onOpenFolder: () =
 function LocationChip({ location, toolName }: { location: ChatLocation; toolName: string }) {
   const [open, setOpen] = useState(false);
   const boxRef = useRef<HTMLDivElement | null>(null);
+  const popRef = useRef<HTMLDivElement | null>(null);
+  // Rendered in a portal at a fixed, viewport-clamped spot: the chat column clips (overflow hidden).
+  const [pos, setPos] = useState<{ left: number; top: number; width: number } | null>(null);
+  const toggle = () => {
+    if (open) return setOpen(false);
+    const r = boxRef.current?.getBoundingClientRect();
+    const width = Math.min(288, window.innerWidth - 16);
+    if (r) setPos({ width, top: r.bottom + 4, left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)) });
+    setOpen(true);
+  };
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (!boxRef.current?.contains(e.target as Node)) setOpen(false);
+      const t = e.target as Node;
+      if (!boxRef.current?.contains(t) && !popRef.current?.contains(t)) setOpen(false);
     };
+    const onResize = () => setOpen(false);
+    window.addEventListener('resize', onResize);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false);
     };
@@ -187,6 +201,7 @@ function LocationChip({ location, toolName }: { location: ChatLocation; toolName
     return () => {
       window.removeEventListener('mousedown', onDown, true);
       window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', onResize);
     };
   }, [open]);
   const server = location.kind === 'server';
@@ -195,7 +210,7 @@ function LocationChip({ location, toolName }: { location: ChatLocation; toolName
     <div ref={boxRef} className="relative min-w-0" data-chat-location={location.kind}>
       <button
         type="button"
-        onClick={() => setOpen(!open)}
+        onClick={toggle}
         aria-haspopup="dialog"
         aria-expanded={open}
         title="Wo das Werkzeug läuft"
@@ -207,8 +222,13 @@ function LocationChip({ location, toolName }: { location: ChatLocation; toolName
         </span>
         <ChevronDown size={12} className="shrink-0" />
       </button>
-      {open && (
-        <div role="dialog" className={cn(POPOVER_SURFACE, 'absolute left-0 top-8 z-50 w-72 p-3')}>
+      {open && pos && createPortal(
+        <div
+          ref={popRef}
+          role="dialog"
+          className={cn(POPOVER_SURFACE, 'fixed z-[60] p-3')}
+          style={{ left: pos.left, top: pos.top, width: pos.width }}
+        >
           <div className="flex items-center gap-2 text-[12.5px] font-semibold text-fg">
             <Icon size={14} className="shrink-0" />
             {server ? <span data-no-i18n>{location.label}</span> : <span>Dieser Computer</span>}
@@ -235,7 +255,8 @@ function LocationChip({ location, toolName }: { location: ChatLocation; toolName
             <FolderSearch size={14} />
             <span className="flex-1 text-left">Anderes Projekt öffnen …</span>
           </button>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

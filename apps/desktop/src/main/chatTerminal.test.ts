@@ -23,7 +23,7 @@ class FakePty implements PtyLike {
   killed = false;
   private dataCb: ((d: string) => void) | null = null;
   private exitCb: ((e: { exitCode: number }) => void) | null = null;
-  constructor(public file: string, public args: string[], public cwd: string) {}
+  constructor(public file: string, public args: string[] | string, public cwd: string) {}
   onData(cb: (d: string) => void) {
     this.dataCb = cb;
   }
@@ -116,7 +116,7 @@ describe('chat terminal commands', () => {
       cwd: 'C:\\p',
     });
     assert.deepEqual(localSpawnSpec('shell', 'C:\\p', '', () => null, 'win32', winEnv)?.file, 'powershell.exe');
-    assert.deepEqual(localSpawnSpec('custom', 'C:\\p', 'aider --yes', () => null, 'win32', winEnv)?.args, ['/d', '/s', '/c', 'aider --yes']);
+    assert.deepEqual(localSpawnSpec('custom', 'C:\\p', 'aider --yes', () => null, 'win32', winEnv)?.args, '/d /s /c "aider --yes"');
   });
 
   it('puts -tt before the host and the command last for ssh', () => {
@@ -281,7 +281,7 @@ describe('chat terminal with a real pty', { skip: process.platform === 'win32' }
 });
 
 describe('chat terminal custom command', () => {
-  it('restarts the custom tool when its command changes', async () => {
+  it('keeps one session per custom command (A → B → A re-attaches to A)', async () => {
     const { terms, ptys } = harness();
     const project = { localPath: mkdtempSync(path.join(os.tmpdir(), 'wb-term-')), remote: null };
     const a = await terms.open({ toolId: 'custom', project, customCommand: 'one', cols: 80, rows: 24 });
@@ -289,8 +289,11 @@ describe('chat terminal custom command', () => {
     assert.equal(same.id, a.id);
     const b = await terms.open({ toolId: 'custom', project, customCommand: 'two', cols: 80, rows: 24 });
     assert.notEqual(b.id, a.id);
-    assert.equal(ptys[0]!.killed, true);
+    assert.equal(ptys[0]!.killed, false);
     assert.deepEqual(ptys[1]!.args.at(-1), 'two');
+    const back = await terms.open({ toolId: 'custom', project, customCommand: 'one', cols: 80, rows: 24 });
+    assert.equal(back.id, a.id);
+    assert.equal(ptys.length, 2);
     terms.disposeAll();
   });
 

@@ -14,6 +14,8 @@ export interface ChatToolDef {
   tagline: string;
   /** Install command shown when the tool is missing. */
   install?: string;
+  /** Install command for Windows when it differs from `install`. */
+  installWin?: string;
   /** Project page shown when the tool is missing. */
   website?: string;
 }
@@ -26,7 +28,7 @@ export const CHAT_TOOLS: readonly ChatToolDef[] = [
   { id: 'gemini', name: 'Gemini CLI', kind: 'terminal', commands: ['gemini'], tagline: 'Gemini im Terminal', install: 'npm install -g @google/gemini-cli' },
   { id: 'opencode', name: 'OpenCode', kind: 'terminal', commands: ['opencode'], tagline: 'Open-Source-Agent für viele Modelle', install: 'npm install -g opencode-ai' },
   { id: 'aider', name: 'Aider', kind: 'terminal', commands: ['aider'], tagline: 'Pair-Programming im Terminal mit Git', install: 'python -m pip install aider-install && aider-install' },
-  { id: 'cursor', name: 'Cursor Agent', kind: 'terminal', commands: ['cursor-agent'], tagline: 'Cursors Agent im Terminal', install: 'curl https://cursor.com/install -fsS | bash' },
+  { id: 'cursor', name: 'Cursor Agent', kind: 'terminal', commands: ['cursor-agent'], tagline: 'Cursors Agent im Terminal', install: 'curl https://cursor.com/install -fsS | bash', installWin: "irm 'https://cursor.com/install?win32=true' | iex" },
   { id: 'copilot', name: 'Copilot CLI', kind: 'terminal', commands: ['copilot'], tagline: 'GitHub Copilot im Terminal', install: 'npm install -g @github/copilot' },
   { id: 'shell', name: 'Terminal', kind: 'terminal', commands: [], tagline: 'Normale Shell im Projektordner' },
   { id: 'custom', name: 'Eigener Befehl', kind: 'terminal', commands: [], tagline: 'Jedes andere Werkzeug per Befehl starten' },

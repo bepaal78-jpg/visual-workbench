@@ -30,11 +30,12 @@ export interface PtyLike {
   resize(cols: number, rows: number): void;
   kill(signal?: string): void;
 }
-export type PtySpawn = (file: string, args: string[], opts: { name: string; cols: number; rows: number; cwd: string; env: Record<string, string> }) => PtyLike;
+export type PtySpawn = (file: string, args: string[] | string, opts: { name: string; cols: number; rows: number; cwd: string; env: Record<string, string> }) => PtyLike;
 
 export interface SpawnSpec {
   file: string;
-  args: string[];
+  /** A string is passed to Windows as the raw command line (no argv re-quoting). */
+  args: string[] | string;
   cwd: string;
 }
 
@@ -109,7 +110,8 @@ export function localSpawnSpec(
   if (platform === 'win32') {
     const comspec = env['ComSpec'] || 'cmd.exe';
     if (toolId === 'shell') return { file: 'powershell.exe', args: ['-NoLogo'], cwd };
-    if (toolId === 'custom') return custom.trim() ? { file: comspec, args: ['/d', '/s', '/c', custom.trim()], cwd } : null;
+    // Raw command line: argv quoting would turn the user's "quotes" into \" which cmd.exe does not understand.
+    if (toolId === 'custom') return custom.trim() ? { file: comspec, args: `/d /s /c "${custom.trim().replace(/[\r\n]+/g, ' ')}"`, cwd } : null;
     if (/\.exe$/i.test(exe!)) return { file: exe!, args: [], cwd };
     if (/\.ps1$/i.test(exe!)) return { file: 'powershell.exe', args: ['-NoLogo', '-ExecutionPolicy', 'Bypass', '-File', exe!], cwd };
     return { file: comspec, args: ['/d', '/s', '/c', `"${exe}"`], cwd };
@@ -295,9 +297,12 @@ export class ChatTerminals {
     if (!input.project.localPath && !input.project.remote) return this.fail(input.toolId, tr('Zuerst ein Projekt öffnen.'));
     const projectKey = projectKeyOf(input.project);
     const custom = input.customCommand ?? '';
-    const existing = [...this.sessions.values()].find((s) => s.toolId === def.id && s.projectKey === projectKey);
+    // Each custom command keeps its own session, so switching A → B → A re-attaches to A.
+    const existing = [...this.sessions.values()].find(
+      (s) => s.toolId === def.id && s.projectKey === projectKey && (def.id !== 'custom' || s.custom === custom.trim()),
+    );
     // An exited session stays visible (with its exit code) until the user restarts it.
-    if (existing && !input.restart && (def.id !== 'custom' || existing.custom === custom.trim())) {
+    if (existing && !input.restart) {
       existing.usedAt = Date.now();
       this.activeId = existing.id;
       this.resize(existing.id, input.cols, input.rows);
@@ -320,7 +325,8 @@ export class ChatTerminals {
       spec = remoteSpawnSpec(def.id, env, remote.remotePath, custom, exe, cwd);
       where = `${remote.label} · ${remote.remotePath}`;
     } else {
-      const cwd = existsSync(input.project.localPath) ? input.project.localPath : os.homedir();
+      if (!existsSync(input.project.localPath)) return this.fail(def.id, tr('Ordner existiert nicht: {0}', input.project.localPath));
+      const cwd = input.project.localPath;
       spec = localSpawnSpec(def.id, cwd, custom);
       where = cwd;
       if (!spec && def.commands.length) return this.fail(def.id, tr('{0} ist auf diesem Gerät nicht installiert.', def.name));
@@ -343,11 +349,18 @@ export class ChatTerminals {
     }
     this.deps.log(`chat term ${id}: ${def.id} in ${where}`);
     s.pty.onData((data) => this.onData(s, data));
-    s.pty.onExit(({ exitCode }) => {
+    const pty = s.pty;
+    pty.onExit(({ exitCode }) => {
       this.flush(s);
       s.alive = false;
       s.exitCode = exitCode;
       s.pty = null;
+      // Windows: release the ConPTY handle, otherwise a headless conhost.exe stays behind per session.
+      try {
+        pty.kill();
+      } catch {
+        /* already gone */
+      }
       this.deps.emit({ type: 'exit', id: s.id, exitCode });
     });
     this.sessions.set(id, s);

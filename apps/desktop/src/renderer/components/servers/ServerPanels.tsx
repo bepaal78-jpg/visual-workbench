@@ -90,6 +90,8 @@ export function ServerForm({
     port: initial?.port,
     identityFile: initial?.identityFile ?? '',
   }));
+  // Raw text, so "0", "-5" or "abc" reach the check and show an error instead of silently becoming 22.
+  const [portText, setPortText] = useState(initial?.port ? String(initial.port) : '');
   const [test, setTest] = useState<ServerTestResult | null>(null);
   const [busy, setBusy] = useState<'test' | 'save' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -150,8 +152,11 @@ export function ServerForm({
         <FormField label="Port">
           <TextInput
             inputMode="numeric"
-            value={String(form.port ?? '')}
-            onChange={(e) => set({ port: Number(e.target.value.replace(/\D/g, '')) || undefined })}
+            value={portText}
+            onChange={(e) => {
+              setPortText(e.target.value);
+              set({ port: e.target.value.trim() === '' ? undefined : Number(e.target.value.trim()) });
+            }}
             placeholder="22"
             data-server-field="port"
           />
@@ -199,15 +204,17 @@ export function ServersSettingsBody() {
   const [editing, setEditing] = useState<WorkbenchServer | 'new' | null>(null);
   const [tests, setTests] = useState<Record<string, ServerTestResult | 'busy'>>({});
 
+  // Two-step remove inside the row (translated, styled) instead of a native window.confirm.
+  const [confirmId, setConfirmId] = useState<string | null>(null);
   const testOne = async (s: WorkbenchServer) => {
-    if (!api.testServer) return;
+    if (!api.testServer || tests[s.id] === 'busy') return;
     setTests((t) => ({ ...t, [s.id]: 'busy' }));
     const res = await api.testServer(s.id).catch((err: Error) => ({ ok: false, detail: err.message }));
     setTests((t) => ({ ...t, [s.id]: res }));
   };
   const remove = async (s: WorkbenchServer) => {
     if (!api.removeServer) return;
-    if (!window.confirm(`Server „${s.label}“ entfernen? Projekte auf dem Server bleiben unberührt.`)) return;
+    setConfirmId(null);
     await api.removeServer(s.id);
     notify('ok', `Server „${s.label}“ entfernt`);
     void reload();
@@ -254,7 +261,7 @@ export function ServersSettingsBody() {
                     </div>
                     <div className="truncate font-mono text-[11px] text-muted">{address(s)}</div>
                   </div>
-                  <Button size="xs" variant="ghost" onClick={() => void testOne(s)}>
+                  <Button size="xs" variant="ghost" disabled={tests[s.id] === 'busy'} onClick={() => void testOne(s)}>
                     Testen
                   </Button>
                   <Button size="xs" variant="ghost" onClick={() => openServerDialog(s.id)}>
@@ -265,9 +272,20 @@ export function ServersSettingsBody() {
                       <IconButton size="xs" label="Bearbeiten" onClick={() => setEditing(s)}>
                         <Pencil size={13} />
                       </IconButton>
-                      <IconButton size="xs" label="Entfernen" onClick={() => void remove(s)}>
-                        <Trash2 size={13} />
-                      </IconButton>
+                      {confirmId === s.id ? (
+                        <>
+                          <Button size="xs" variant="danger" onClick={() => void remove(s)} data-server-action="confirm-remove">
+                            Entfernen
+                          </Button>
+                          <Button size="xs" variant="ghost" onClick={() => setConfirmId(null)}>
+                            Abbrechen
+                          </Button>
+                        </>
+                      ) : (
+                        <IconButton size="xs" label="Entfernen (Projekte auf dem Server bleiben unberührt)" onClick={() => setConfirmId(s.id)}>
+                          <Trash2 size={13} />
+                        </IconButton>
+                      )}
                     </>
                   )}
                 </div>
@@ -315,9 +333,12 @@ export function ServerOpenDialog() {
   const [note, setNote] = useState<string | null>(null);
   // Folder to start in for the next chosen server (set by a "pick inside this workspace" request).
   const startPath = useRef<string | null>(null);
+  // Every request gets a ticket: answers for an older server choice (or a closed dialog) are dropped.
+  const reqRef = useRef(0);
 
   const show = useCallback(
     (id: string | null, start: string | null, why: string | null) => {
+      reqRef.current++;
       startPath.current = start;
       setOpen(true);
       setServerId(id);
@@ -346,10 +367,12 @@ export function ServerOpenDialog() {
   const browse = useCallback(
     async (id: string, target: string) => {
       if (!api.listServerDirs) return;
+      const ticket = ++reqRef.current;
       setLoading(true);
       setError(null);
       try {
         const res = await api.listServerDirs(id, target);
+        if (ticket !== reqRef.current) return;
         if (res.ok) {
           setListing({ path: res.path, dirs: res.dirs });
           setDir(res.path);
@@ -357,9 +380,9 @@ export function ServerOpenDialog() {
           setError(res.detail ?? 'Ordner konnte nicht gelesen werden.');
         }
       } catch (err) {
-        setError((err as Error).message);
+        if (ticket === reqRef.current) setError((err as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
       } finally {
-        setLoading(false);
+        if (ticket === reqRef.current) setLoading(false);
       }
     },
     [api],
@@ -369,19 +392,31 @@ export function ServerOpenDialog() {
   useEffect(() => {
     if (!open || !server) return;
     setListing(null);
+    setDir('');
+    setError(null);
+    if (startPath.current === null) setNote(null);
     const start = startPath.current;
     startPath.current = null;
     void browse(server.id, start ?? server.folders?.[0] ?? '~');
   }, [open, server?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!open) return null;
-  const close = () => setOpen(false);
+  const close = () => {
+    reqRef.current++;
+    setLoading(false);
+    setOpening(false);
+    setOpen(false);
+  };
 
   const openHere = async (target: string) => {
     if (!server || !api.openServerFolder) return;
+    const ticket = ++reqRef.current;
     setOpening(true);
     setError(null);
-    const res = await api.openServerFolder(server.id, target).catch((err: Error) => ({ ok: false, detail: err.message }));
+    const res = await api
+      .openServerFolder(server.id, target)
+      .catch((err: Error) => ({ ok: false, detail: err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') }));
+    if (ticket !== reqRef.current) return;
     setOpening(false);
     if (res.ok) {
       notify('ok', `${target} auf ${server.label} geöffnet`);

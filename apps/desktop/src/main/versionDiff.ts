@@ -22,7 +22,10 @@ export function sourceRootOf(location: string, projectPath?: string | null): str
 
 function listFiles(root: string, sub = ''): Map<string, string> {
   const out = new Map<string, string>();
-  const base = path.join(root, sub);
+  const base = path.resolve(root, sub);
+  // `sub` comes from MCP/RPC callers: never walk outside the project (../, absolute paths, other drives).
+  const relToRoot = path.relative(path.resolve(root), base);
+  if (relToRoot.startsWith('..') || path.isAbsolute(relToRoot)) return out;
   const walk = (dir: string, rel: string): void => {
     if (out.size >= MAX_FILES) return;
     let entries: import('node:fs').Dirent[];
