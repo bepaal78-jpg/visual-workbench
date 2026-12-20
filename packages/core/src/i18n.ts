@@ -888,6 +888,8 @@ const DE_EN: Record<string, string> = {
   'Whiteboard-Bereich': 'Whiteboard area',
   'Elemente ·': 'elements ·',
   'Verbindungen': 'connections',
+  'Anleitung': 'Guide',
+  'Anleitung öffnen': 'Open guide',
   'Element': 'element',
   'Elemente': 'elements',
   'Zuletzt': 'Recent',

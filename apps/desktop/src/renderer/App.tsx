@@ -6,6 +6,7 @@ import { HeaderBar } from './components/HeaderBar';
 import { WorkspaceShell } from './components/WorkspaceShell';
 import { SettingsModal, type SettingsPageId } from './components/SettingsModal';
 import { CommandPalette } from './components/CommandPalette';
+import { GuideDialog, guideWasSeen } from './components/GuideDialog';
 import { ServerOpenDialog } from './components/servers/ServerPanels';
 import { ChatPanel } from './components/ChatPanel';
 import { DesktopPreviewPanel } from './components/DesktopPreviewPanel';
@@ -31,6 +32,8 @@ function AppShell() {
     page: null,
   });
   const [paletteOpen, setPaletteOpen] = useState(false);
+  // Opens by itself on the very first start; later via the ? button or the command palette.
+  const [guideOpen, setGuideOpen] = useState(() => !DETACHED_PANEL && !guideWasSeen());
 
   useEffect(() => {
     const onOpenSettings = (ev: Event) => {
@@ -76,7 +79,11 @@ function AppShell() {
         onTogglePalette={() => setPaletteOpen((o) => !o)}
       />
       <UiContextReporter />
-      <HeaderBar onShowShortcuts={() => openSettings('keybindings')} onOpenSettings={() => openSettings()} />
+      <HeaderBar
+        onShowShortcuts={() => openSettings('keybindings')}
+        onShowGuide={() => setGuideOpen(true)}
+        onOpenSettings={() => openSettings()}
+      />
       <main className="min-h-0 flex-1 px-1.5 pb-1.5">
         <WorkspaceShell />
       </main>
@@ -85,6 +92,13 @@ function AppShell() {
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
+        onShowShortcuts={() => openSettings('keybindings')}
+        onShowGuide={() => setGuideOpen(true)}
+        onOpenSettings={() => openSettings()}
+      />
+      <GuideDialog
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
         onShowShortcuts={() => openSettings('keybindings')}
         onOpenSettings={() => openSettings()}
       />

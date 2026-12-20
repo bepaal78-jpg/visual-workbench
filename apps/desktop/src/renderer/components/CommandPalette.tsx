@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { FolderPlus, Keyboard, Pin, Search, Settings } from 'lucide-react';
+import { BookOpen, FolderPlus, Keyboard, Pin, Search, Settings } from 'lucide-react';
 import { formatHotkeyParts, resolveAllHotkeys, translateText, type KnownProjectEntry } from '@visual-workbench/core';
 import { useWorkbenchState } from '../state/WorkbenchContext';
 import { usePersistentState } from '../hooks/usePersistentState';
@@ -16,7 +16,7 @@ import { Kbd, NoProjectIcon, ProjectMonogram } from './ui';
 
 type Row =
   | { kind: 'project'; entry: KnownProjectEntry; shortcut: number | null }
-  | { kind: 'action'; id: 'add' | 'settings' | 'shortcuts'; label: string; icon: ReactNode; keys?: string[] };
+  | { kind: 'action'; id: 'add' | 'settings' | 'shortcuts' | 'guide'; label: string; icon: ReactNode; keys?: string[] };
 
 const SOURCE_LABEL: Record<KnownProjectEntry['source'], string> = {
   't3-code': 'Chat',
@@ -28,11 +28,13 @@ export function CommandPalette({
   open,
   onClose,
   onShowShortcuts,
+  onShowGuide,
   onOpenSettings,
 }: {
   open: boolean;
   onClose: () => void;
   onShowShortcuts: () => void;
+  onShowGuide?: () => void;
   onOpenSettings?: () => void;
 }) {
   const { state, openProjectPath, openProjectDialog } = useWorkbenchState();
@@ -76,6 +78,7 @@ export function CommandPalette({
         icon: <Keyboard />,
         keys: formatHotkeyParts(hotkeys.showShortcuts),
       },
+      ...(onShowGuide ? [{ kind: 'action' as const, id: 'guide' as const, label: 'Anleitung öffnen', icon: <BookOpen /> }] : []),
     ];
     const filteredActions = q ? actions.filter(
           (a) =>
@@ -83,7 +86,7 @@ export function CommandPalette({
             (a.label.toLowerCase().includes(q) || translateText(a.label, 'en').toLowerCase().includes(q)),
         ) : actions;
     return [...matches.map((m) => ({ kind: 'project' as const, ...m })), ...filteredActions];
-  }, [projects, pinned, query, hotkeys]);
+  }, [projects, pinned, query, hotkeys, onShowGuide]);
 
   const shortcutRef = useRef(rows);
   shortcutRef.current = rows;
@@ -110,6 +113,7 @@ export function CommandPalette({
     if (row.kind === 'project') void openProjectPath(row.entry.path);
     else if (row.id === 'add') void openProjectDialog();
     else if (row.id === 'settings') onOpenSettings?.();
+    else if (row.id === 'guide') onShowGuide?.();
     else onShowShortcuts();
   };
   const activateRef = useRef(activate);

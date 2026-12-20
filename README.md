@@ -17,6 +17,8 @@
 
 Visual Workbench is a desktop app for visual coding with AI agents. It puts your agent chat, a live desktop preview and a live phone preview of your project side by side. You draw a box on what looks wrong, write a short comment, and send it to the chat as cropped screenshots. The agent fixes it, waits for the hot reload, checks both previews and marks your note as done.
 
+New here? Read the **[guide](docs/GUIDE.md)**: every feature explained, area by area. The same guide opens inside the app on first start and any time from the **?** button.
+
 It works with any web stack the dev-server manager can detect (Vite, Next.js, Electron, Tauri, Flutter web, Expo, static HTML and more). It ships with a built-in [MCP](https://modelcontextprotocol.io) server, so the agent can look at the previews, click through them and draw on a shared whiteboard.
 
 <table>

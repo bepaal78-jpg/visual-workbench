@@ -19,9 +19,11 @@ import { Badge, Button, IconButton, NoProjectIcon, ProjectMonogram, Select, Stat
 
 export function HeaderBar({
   onShowShortcuts,
+  onShowGuide,
   onOpenSettings,
 }: {
   onShowShortcuts: () => void;
+  onShowGuide?: () => void;
   onOpenSettings?: () => void;
 }) {
   const {
@@ -246,8 +248,8 @@ export function HeaderBar({
         <div className="flex items-center gap-1">
           <IconButton
             size="md"
-            label={shortcutsHotkeyLabel ? `Tastenkürzel (${shortcutsHotkeyLabel})` : 'Tastenkürzel'}
-            onClick={onShowShortcuts}
+            label={onShowGuide ? 'Anleitung' : shortcutsHotkeyLabel ? `Tastenkürzel (${shortcutsHotkeyLabel})` : 'Tastenkürzel'}
+            onClick={onShowGuide ?? onShowShortcuts}
           >
             <CircleHelp size={15} />
           </IconButton>
