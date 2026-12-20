@@ -330,6 +330,20 @@ export class StateStore extends EventEmitter<StateStoreEvents> {
     return this.projectFollowHint ? { ...this.projectFollowHint } : null;
   }
 
+  /** Drops a project that no longer exists from the recent list (and as the reopen target). */
+  forgetRecent(projectPath: string): void {
+    const resolved = path.resolve(projectPath);
+    const same = (p: string): boolean => (process.platform === 'win32' ? p.toLowerCase() === resolved.toLowerCase() : p === resolved);
+    const before = this.user.recentProjects.length;
+    this.user.recentProjects = this.user.recentProjects.filter((p) => !same(p));
+    const wasLast = this.user.lastProjectPath !== null && same(this.user.lastProjectPath);
+    if (wasLast) this.user.lastProjectPath = null;
+    if (wasLast || before !== this.user.recentProjects.length) {
+      this.scheduleSave();
+      this.emitChanged();
+    }
+  }
+
   getRecentProjects(): string[] {
     return [...this.user.recentProjects];
   }

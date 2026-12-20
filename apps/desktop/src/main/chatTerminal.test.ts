@@ -196,8 +196,8 @@ describe('chat terminal sessions', () => {
 
   it('pastes into the active session and presses Enter', async () => {
     const { terms, ptys } = harness();
-    const a = await terms.open({ toolId: 'shell', project: local, customCommand: '', cols: 80, rows: 24 });
-    const act = terms.active('shell', local);
+    const a = await terms.open({ toolId: 'custom', project: local, customCommand: 'my-agent', cols: 80, rows: 24 });
+    const act = terms.active('custom', local);
     assert.deepEqual(act, { id: a.id, alive: true });
     assert.equal(terms.active('claude', local), null);
     // Program without bracketed paste: one line.
@@ -213,6 +213,11 @@ describe('chat terminal sessions', () => {
     ptys[0]!.written = [];
     await terms.paste(a.id, 'a\nb', false);
     assert.deepEqual(ptys[0]!.written, ['a b']);
+    // A plain shell never gets Enter: the prompt would run as a command.
+    const sh = await terms.open({ toolId: 'shell', project: local, customCommand: '', cols: 80, rows: 24 });
+    const shPty = ptys.at(-1)!;
+    await terms.paste(sh.id, 'hello', true);
+    assert.deepEqual(shPty.written, ['hello']);
     ptys[0]!.exit(0);
     assert.equal(await terms.paste(a.id, 'x', true), false);
     terms.disposeAll();

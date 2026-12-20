@@ -1304,7 +1304,7 @@ export function WhiteboardCanvas() {
         )}
         {board.nodes.length > 0 && (
           <span className="pointer-events-none rounded-[8px] bg-elevated/90 px-2 py-1 text-[11px] text-muted ring-1 ring-line">
-            {others.length} Elemente · {board.edges.length} Verbindungen
+            {others.length} {others.length === 1 ? 'Element' : 'Elemente'} · {board.edges.length} {board.edges.length === 1 ? 'Verbindung' : 'Verbindungen'}
           </span>
         )}
       </div>

@@ -439,7 +439,8 @@ export class ChatTerminals {
     if (!s?.pty || !s.alive) return false;
     // Without bracketed paste every newline would be Enter: send it as one line then.
     s.pty.write(s.bracketed ? bracketedPaste(text) : text.replace(/\x1b/g, '').replace(/\s*\r?\n\s*/g, ' ').trim());
-    if (submit) {
+    // A plain shell would run the prompt as a command (PowerShell: ParserError): paste only, the user decides.
+    if (submit && s.toolId !== 'shell') {
       // Agents debounce pasted text; Enter right away would be swallowed into the paste.
       await new Promise((r) => setTimeout(r, 250));
       s.pty?.write('\r');

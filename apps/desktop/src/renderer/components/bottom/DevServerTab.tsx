@@ -78,7 +78,11 @@ export function DevServerTab() {
             </div>
             <div className="mt-1 flex flex-wrap gap-1">
               <Badge tone="accent">{FRAMEWORK_LABELS[devServer.framework]}</Badge>
-              {running && <Badge tone="ok">HMR aktiv</Badge>}
+              {running && (devServer.framework === 'web-vite' || devServer.framework === 'web-nextjs' || devServer.framework === 'expo-react-native' || devServer.framework === 'flutter') ? (
+                <Badge tone="ok">HMR aktiv</Badge>
+              ) : running ? (
+                <Badge tone="neutral">Auto-Reload</Badge>
+              ) : null}
             </div>
           </div>
         </div>

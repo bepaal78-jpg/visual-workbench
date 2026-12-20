@@ -217,6 +217,8 @@ def emit(o):
 def alive():
     if os.getppid() == 1: os._exit(0)
     emit({"t": "hb"})
+if not os.path.isdir(ROOT):
+    emit({"t": "nodir"}); sys.exit(0)
 def rel(p): return os.path.relpath(p, ROOT).replace(os.sep, '/')
 def skip_file(name): return name.endswith(('.keystore', '.jks', '.pem', '.p12'))
 def send(p):
@@ -362,11 +364,17 @@ type MirrorLine =
   | { t: 'ready'; n: number; sent: number; mode: string }
   | { t: 'resync' }
   | { t: 'toolarge'; n: number; bytes: number; repos: number }
+  | { t: 'nodir' }
   | { t: 'hb' };
 
 /** The server folder is too big to mirror (a workspace root or a data dump). Never retried. */
 export class MirrorTooLargeError extends Error {
   override name = 'MirrorTooLargeError';
+}
+
+/** The folder no longer exists on the server (deleted, renamed, or a stale synced entry). */
+export class MirrorGoneError extends Error {
+  override name = 'MirrorGoneError';
 }
 
 export function tooLargeText(n: number, bytes: number, repos: number): string {
@@ -397,6 +405,7 @@ export class RemoteMirror {
   private saving = false;
   private statusTimer: NodeJS.Timeout | null = null;
   private refused: string | null = null;
+  private gone = false;
   private readonly madeDirs = new Set<string>();
   private readonly stateFile: string;
   private readyOnce: { promise: Promise<void>; resolve: () => void; reject: (e: Error) => void };
@@ -538,6 +547,9 @@ export class RemoteMirror {
         });
         this.opts.log(`remote mirror live: ${env.label}:${remoteRoot} → ${this.opts.localRoot} (${msg.n} files, ${msg.sent} sent, ${msg.mode})`);
         this.readyOnce.resolve();
+      } else if (msg.t === 'nodir') {
+        this.gone = true;
+        this.refused = `Ordner auf dem Server existiert nicht: ${remoteRoot}`;
       } else if (msg.t === 'toolarge') {
         this.refused = tooLargeText(msg.n, msg.bytes, msg.repos);
         this.opts.log(`remote mirror refused ${env.label}:${remoteRoot}: ${msg.n} files, ${msg.bytes} bytes, ${msg.repos} repos`);
@@ -600,7 +612,7 @@ export class RemoteMirror {
         if (this.stopped) return;
         if (this.refused) {
           this.setStatus({ status: 'error', detail: this.refused });
-          this.readyOnce.reject(new MirrorTooLargeError(this.refused));
+          this.readyOnce.reject(this.gone ? new MirrorGoneError(this.refused) : new MirrorTooLargeError(this.refused));
           return;
         }
         const detail = errText.trim().split(/\r?\n/).slice(-1)[0] || reason;

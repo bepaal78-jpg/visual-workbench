@@ -901,8 +901,11 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     } catch (err) {
       log('remote mirror first sync failed:', (err as Error).message);
       // A workspace root / giant folder: never mirrored, the open fails with the reason.
-      if ((err as Error).name === 'MirrorTooLargeError') {
+      const gone = (err as Error).name === 'MirrorGoneError';
+      if (gone || (err as Error).name === 'MirrorTooLargeError') {
         Object.assign(err as Error, { environmentId: env.environmentId, remotePath: remoteRoot });
+        // A folder that no longer exists on the server never stays in the project list.
+        if (gone) store.forgetRecent(localPath);
         if (mirror === m) stopMirror();
         // A partial copy from older versions (can be gigabytes): removed in the background.
         for (const f of [localPath, `${localPath}.wb-mirror-state.json`, remoteSidecar(localPath)]) void fs.rm(f, { recursive: true, force: true }).catch(() => undefined);
@@ -926,7 +929,7 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
       return true;
     } catch (err) {
       log('remote mirror resume failed:', (err as Error).message);
-      if ((err as Error).name === 'MirrorTooLargeError') throw err;
+      if ((err as Error).name === 'MirrorTooLargeError' || (err as Error).name === 'MirrorGoneError') throw err;
       return false;
     }
   };

@@ -1,6 +1,6 @@
 import { execFile, spawn, spawnSync, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { existsSync, watch, type FSWatcher } from 'node:fs';
+import { existsSync, readFileSync, watch, type FSWatcher } from 'node:fs';
 import path from 'node:path';
 import type { DevServerLogEntry, DevServerState, FrameworkKind, WaitForReloadResult } from '@visual-workbench/core';
 import { detectProject } from './detect.js';
@@ -991,7 +991,15 @@ function needsNodeInstall(cwd: string, command: string): boolean {
   const trimmed = command.trim();
   if (!/^(npm|pnpm|yarn|bun|npx)\b/.test(trimmed)) return false;
   if (/^(npm|pnpm|yarn|bun)\s+(install|ci)\b/.test(trimmed)) return false;
-  return existsSync(path.join(cwd, 'package.json')) && !existsSync(path.join(cwd, 'node_modules'));
+  if (!existsSync(path.join(cwd, 'package.json')) || existsSync(path.join(cwd, 'node_modules'))) return false;
+  // No dependencies → nothing to install (saves a few seconds and log noise on every start).
+  try {
+    const pkg = JSON.parse(readFileSync(path.join(cwd, 'package.json'), 'utf8').replace(/^\ufeff/, '')) as Record<string, unknown>;
+    const has = (k: string): boolean => !!pkg[k] && typeof pkg[k] === 'object' && Object.keys(pkg[k] as object).length > 0;
+    return has('dependencies') || has('devDependencies');
+  } catch {
+    return true;
+  }
 }
 
 function isWinPlatform(p: NodeJS.Platform): boolean {
