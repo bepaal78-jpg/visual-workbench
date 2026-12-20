@@ -1,0 +1,458 @@
+@import "tailwindcss";
+@source "./";
+
+/* ---------------------------------------------------------------------------
+ * T3 Code dark palette — pitch-black / obsidian design tokens
+ * ------------------------------------------------------------------------- */
+@theme {
+  /* Exact T3 Code dark tokens (extracted from the installed app's stylesheet) */
+  /* Dark take on a calm dashboard look: tinted page, pitch-black cards (same black as T3 Code) */
+  --color-page: #0b0c0f; /* app background between the cards */
+  --color-canvas: #000000; /* cards / panels (= T3 --background) */
+  --color-surface: #0a0a0a; /* --muted */
+  --color-elevated: #111111; /* --popover */
+  --color-hover: #191a1d; /* --accent */
+  --color-message: #1e1e1e; /* --message-surface */
+  --color-line: rgb(255 255 255 / 0.08); /* --border */
+  --color-line-strong: rgb(255 255 255 / 0.18); /* --input */
+  --color-fg: #f1f3f7; /* --foreground */
+  --color-muted: #a3a3a3; /* --muted-foreground */
+  --color-faint: #737373; /* neutral-500 */
+  --color-accent: oklch(57.1% 0.21 264); /* --primary */
+  --color-accent-strong: oklch(52% 0.22 264);
+  --color-accent-ink: oklch(74% 0.14 262); /* links, active nav text on dark */
+  --color-ai: #a78bfa;
+  --color-ok: #10b981; /* --success */
+  --color-warn: #f59e0b; /* --warning */
+  --color-danger: #ef4444; /* --error */
+
+  --font-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+
+  --shadow-popover: inset 0 1px rgb(255 255 255 / 0.04), 0 24px 72px -20px rgb(0 0 0 / 0.9);
+
+  --animate-wb-flash: wb-flash 0.6s ease-in-out 3;
+  --animate-wb-pulse: wb-pulse 1.6s ease-in-out infinite;
+  --animate-wb-fade-in: wb-fade-in 0.14s ease-out;
+
+  @keyframes wb-flash {
+    0%,
+    100% {
+      box-shadow: 0 0 0 0 rgb(70 110 240 / 0);
+      background-color: rgb(70 110 240 / 0.08);
+    }
+    50% {
+      box-shadow: 0 0 0 4px rgb(70 110 240 / 0.55);
+      background-color: rgb(70 110 240 / 0.28);
+    }
+  }
+  @keyframes wb-pulse {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.35;
+    }
+  }
+  @keyframes wb-fade-in {
+    from {
+      opacity: 0;
+      transform: translateY(2px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+  }
+
+  body {
+    background-color: var(--color-page);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.45;
+    font-feature-settings: "cv11", "ss01";
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--color-accent) 70%, transparent);
+    outline-offset: 1px;
+  }
+
+  select option,
+  select optgroup {
+    background-color: var(--color-elevated);
+    color: var(--color-fg);
+  }
+
+  /* Thin, quiet scrollbars like T3 Code */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(255 255 255 / 0.16) transparent;
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgb(255 255 255 / 0.16);
+    border-radius: 8px;
+    border: 2px solid transparent; /* 6px visible thumb */
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: rgb(255 255 255 / 0.3);
+  }
+
+  webview {
+    display: flex;
+    border: 0;
+  }
+}
+
+@layer components {
+  /* Dotted stage background for preview canvases */
+  .wb-stage {
+    background-color: var(--color-canvas);
+    background-image: radial-gradient(rgb(255 255 255 / 0.055) 1px, transparent 1px);
+    background-size: 16px 16px;
+  }
+
+  /* Striped safe-area guides for the mobile simulator */
+  .wb-safe-area {
+    background-image: repeating-linear-gradient(
+      -45deg,
+      rgb(248 81 73 / 0.18) 0 6px,
+      rgb(248 81 73 / 0.06) 6px 12px
+    );
+  }
+
+  /* react-resizable-panels handles = the gutter between the cards; a hairline shows on hover/drag */
+  .wb-resize-handle {
+    position: relative;
+    flex: 0 0 auto;
+    background-color: transparent;
+  }
+  .wb-resize-handle[data-panel-group-direction="horizontal"] {
+    width: 6px;
+  }
+  .wb-resize-handle[data-panel-group-direction="vertical"] {
+    height: 6px;
+  }
+  .wb-resize-handle::after {
+    content: "";
+    position: absolute;
+    border-radius: 999px;
+    background-color: transparent;
+    transition: background-color 120ms ease;
+  }
+  .wb-resize-handle[data-panel-group-direction="horizontal"]::after {
+    inset: 12px 2px;
+  }
+  .wb-resize-handle[data-panel-group-direction="vertical"]::after {
+    inset: 2px 12px;
+  }
+  /* Hover from the real pointer (:hover), not the library's hover state: that one only follows
+     document pointer events and stays lit when the mouse leaves into T3's embedded page/window. */
+  .wb-resize-handle:hover::after,
+  .wb-resize-handle[data-resize-handle-state="drag"]::after {
+    background-color: var(--color-accent);
+  }
+  .wb-resize-handle[data-hidden="true"] {
+    display: none;
+  }
+  /* Dragging a divider: embedded pages must not catch the mouse (else the drag stops at T3's edge). */
+  html[data-wb-resizing] webview,
+  html[data-wb-resizing] iframe,
+  html[data-wb-resizing] .wb-keepalive-frame {
+    pointer-events: none !important;
+  }
+
+  /* Every workspace panel is a rounded card on the page background */
+  .wb-card {
+    border: 1px solid rgb(255 255 255 / 0.07);
+    border-radius: 14px;
+    background-color: var(--color-canvas);
+    overflow: hidden;
+  }
+  .wb-card .wb-card {
+    border: 0;
+    border-radius: 0;
+  }
+
+  /* Small uppercase section label (sidebar groups, card sections) */
+  .wb-eyebrow {
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--color-faint);
+  }
+
+  /* T3 Code `dropdown-glass` (MIT, (c) T3 Tools Inc.): translucent popover with blur. */
+  .wb-dropdown-glass {
+    background-color: color-mix(in srgb, var(--color-elevated) 92%, transparent);
+    backdrop-filter: blur(12px) saturate(1.2);
+    border: 1px solid rgb(255 255 255 / 0.1);
+    box-shadow:
+      inset 0 1px rgb(255 255 255 / 0.04),
+      0 18px 44px -18px rgb(0 0 0 / 0.8);
+  }
+
+  /* T3 Code `dialog-glass` / `dialog-backdrop` utilities (dark variant) */
+  .wb-dialog-glass {
+    background-color: color-mix(in srgb, var(--color-canvas) 80%, transparent);
+    backdrop-filter: blur(16px) saturate(1.08);
+    border: 1px solid rgb(255 255 255 / 0.08);
+    box-shadow:
+      inset 0 1px rgb(255 255 255 / 0.04),
+      0 24px 72px -20px rgb(0 0 0 / 0.9);
+  }
+  .wb-dialog-backdrop {
+    background-color: color-mix(in srgb, var(--color-canvas) 64%, transparent);
+    backdrop-filter: blur(4px);
+  }
+
+  /* Native <select> with T3's chevron-down trigger icon */
+  .wb-select {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23a3a3a3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 15 5 5 5-5'/%3E%3Cpath d='m7 9 5-5 5 5'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 7px center;
+    background-size: 14px 14px;
+  }
+
+  /* T3 Code chat-markdown file link chip */
+  .wb-file-link {
+    display: inline-block;
+    max-width: 100%;
+    overflow-x: clip;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: bottom;
+    color: oklch(70.7% 0.165 254.624); /* T3 file chip ink: blue-400 */
+    font-weight: 500;
+    line-height: normal;
+    cursor: pointer;
+    border-radius: 4px;
+  }
+  .wb-file-link > svg {
+    display: inline;
+    width: 1em;
+    height: 1em;
+    margin-inline-end: 0.2em;
+    vertical-align: -0.125em;
+  }
+  .wb-file-link:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    text-decoration-color: currentColor;
+  }
+
+  /* "Working…" shimmer text */
+  .wb-shimmer {
+    background: linear-gradient(90deg, var(--color-muted) 0%, #fff 50%, var(--color-muted) 100%);
+    background-size: 200% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: wb-shimmer 1.8s linear infinite;
+  }
+  @keyframes wb-shimmer {
+    from {
+      background-position: 100% 0;
+    }
+    to {
+      background-position: -100% 0;
+    }
+  }
+
+  /* T3 Code chat markdown (MIT, (c) T3 Tools Inc.) */
+  .wb-markdown {
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--color-fg);
+  }
+  .wb-markdown > :first-child {
+    margin-top: 0;
+  }
+  .wb-markdown > :last-child {
+    margin-bottom: 0;
+  }
+  .wb-markdown p,
+  .wb-markdown ul,
+  .wb-markdown ol,
+  .wb-markdown pre {
+    margin: 0.65rem 0;
+  }
+  .wb-markdown :is(h1, h2, h3, h4) {
+    margin: 1.25rem 0 0.5rem;
+    font-weight: 600;
+    line-height: 1.3;
+    color: #fff;
+  }
+  .wb-markdown h1 {
+    font-size: 1.25rem;
+  }
+  .wb-markdown h2 {
+    font-size: 1.125rem;
+  }
+  .wb-markdown h3 {
+    font-size: 1rem;
+  }
+  .wb-markdown h4 {
+    font-size: 0.875rem;
+  }
+  .wb-markdown ul {
+    padding-inline-start: 1.25rem;
+    list-style-type: disc;
+  }
+  .wb-markdown ol {
+    padding-inline-start: 1.25rem;
+    list-style-type: decimal;
+  }
+  .wb-markdown li + li {
+    margin-top: 0.25rem;
+  }
+  .wb-markdown :not(pre) > code {
+    border: 1px solid transparent;
+    border-radius: 0.25rem;
+    box-decoration-break: clone;
+    background: rgb(255 255 255 / 0.1);
+    padding: 0.1em 0.35em;
+    color: #fff;
+    font-family: var(--font-mono);
+    font-size: 0.85em;
+  }
+  .wb-markdown strong {
+    font-weight: 700;
+    color: #fff;
+  }
+  .wb-markdown pre {
+    max-width: 100%;
+    overflow-x: auto;
+    border: 1px solid rgb(255 255 255 / 0.08);
+    border-radius: 0.5rem;
+    background: rgb(255 255 255 / 0.03);
+    padding: 0.8rem 0.9rem;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    line-height: 1.55;
+  }
+}
+
+/* Unlayered so Tailwind v4 utility classes (px-3) can never override Windows titleBarOverlay clearance. */
+.wb-titlebar {
+  -webkit-app-region: drag;
+}
+
+.wb-win-overlay .wb-titlebar {
+  padding-right: max(150px, calc(100vw - env(titlebar-area-width, calc(100vw - 138px)) + 12px));
+}
+
+.wb-titlebar button,
+.wb-titlebar a,
+.wb-titlebar input,
+.wb-titlebar select,
+.wb-titlebar textarea,
+.wb-titlebar [role="tablist"],
+.wb-titlebar [role="group"],
+.wb-titlebar [role="listbox"],
+.wb-titlebar [role="dialog"],
+.wb-titlebar [data-no-drag] {
+  -webkit-app-region: no-drag;
+}
+
+/* Self-update: download card, install overlay, "updated" greeting. */
+@keyframes wb-update-slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(250%); }
+}
+@keyframes wb-update-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes wb-update-ring {
+  to { transform: rotate(360deg); }
+}
+@keyframes wb-update-breathe {
+  0%, 100% { transform: scale(1); opacity: 0.92; }
+  50% { transform: scale(1.05); opacity: 1; }
+}
+.wb-update-card { animation: wb-update-in 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.wb-update-indeterminate { animation: wb-update-slide 1.1s cubic-bezier(0.45, 0, 0.55, 1) infinite; }
+.wb-update-ring { animation: wb-update-ring 1.4s linear infinite; }
+.wb-update-logo { animation: wb-update-breathe 2.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .wb-update-card, .wb-update-indeterminate, .wb-update-ring, .wb-update-logo { animation: none; }
+}
+
+/* T3 settings / usage shown as a full-window island over the Workbench (see T3EmbedPanel). */
+.wb-t3-island-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 2500;
+  pointer-events: none;
+}
+.wb-t3-island-layer[data-open] {
+  pointer-events: auto;
+}
+.wb-t3-island-dim {
+  opacity: 0;
+  transition: opacity 150ms ease-out;
+}
+.wb-t3-island-layer[data-open] .wb-t3-island-dim {
+  opacity: 1;
+}
+/* Never visibility:hidden – a hidden webview gets no frames, so T3 could not load or finish its exit animation.
+   Transparent and click-through instead. */
+.wb-t3-island-view {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease-out;
+}
+.wb-t3-island-view[data-visible] {
+  opacity: 1;
+  transition-duration: 120ms;
+}
+.wb-t3-island-layer[data-open] .wb-t3-island-view[data-visible] {
+  pointer-events: auto;
+}
+.wb-t3-island-spinner {
+  animation-delay: 250ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wb-t3-island-dim,
+  .wb-t3-island-view { transition: none !important; }
+}

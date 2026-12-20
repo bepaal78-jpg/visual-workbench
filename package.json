@@ -1,0 +1,53 @@
+{
+  "name": "visual-workbench",
+  "version": "0.1.94",
+  "description": "Visual coding workbench for AI agents: live desktop and phone previews side by side, visual markers sent to the chat, a shared whiteboard and a built-in MCP server.",
+  "license": "MIT",
+  "private": true,
+  "homepage": "https://github.com/bepaal78-jpg/visual-workbench#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bepaal78-jpg/visual-workbench.git"
+  },
+  "bugs": {
+    "url": "https://github.com/bepaal78-jpg/visual-workbench/issues"
+  },
+  "keywords": [
+    "ai",
+    "ai-agents",
+    "coding-agent",
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "electron",
+    "visual-coding",
+    "live-preview",
+    "mobile-preview",
+    "responsive-design",
+    "device-simulator",
+    "whiteboard",
+    "developer-tools",
+    "vite",
+    "nextjs",
+    "flutter",
+    "ai-coding",
+    "vibe-coding"
+  ],
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "start": "node scripts/start-workbench.mjs",
+    "dev": "npm run dev --workspace=@visual-workbench/desktop",
+    "build": "npm run build --workspace=@visual-workbench/core && npm run build --workspace=@visual-workbench/adapters && npm run build --workspace=@visual-workbench/mobile-bridge && npm run build --workspace=@visual-workbench/mcp-server && npm run build --workspace=@visual-workbench/desktop",
+    "package:win": "npm run build && node scripts/build-win-app.mjs",
+    "typecheck": "npm run typecheck --workspace=@visual-workbench/core && npm run typecheck --workspace=@visual-workbench/adapters && npm run typecheck --workspace=@visual-workbench/mobile-bridge && npm run typecheck --workspace=@visual-workbench/mcp-server && npm run typecheck --workspace=@visual-workbench/desktop",
+    "test": "npm run test --workspace=@visual-workbench/core && npm run test --workspace=@visual-workbench/adapters && npm run test --workspace=@visual-workbench/mobile-bridge && npm run test --workspace=@visual-workbench/mcp-server && npm run test --workspace=@visual-workbench/desktop",
+    "release": "node scripts/release.mjs"
+  },
+  "devDependencies": {
+    "rcedit": "^5.0.2",
+    "typescript": "^5.8.2"
+  }
+}

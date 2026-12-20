@@ -1,0 +1,6 @@
+{
+  "framework": "web-vite",
+  "dev": "npm run dev:renderer --workspace=@visual-workbench/desktop",
+  "url": "http://localhost:5173/",
+  "mobileUrl": "http://localhost:5173/"
+}

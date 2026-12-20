@@ -1,0 +1,215 @@
+import type {
+  AnnotationStatus,
+  DomInspectContext,
+  NormalizedRect,
+  SurfaceType,
+  UIAnnotation,
+  WorkbenchStateSnapshot,
+} from './types.js';
+import type { WhiteboardApplyPayload, WhiteboardApplyResult, WhiteboardSummary } from './whiteboard.js';
+
+export const DEFAULT_WORKBENCH_RPC_PORT = 45910;
+
+export interface CaptureResult {
+  surface: SurfaceType;
+  pngBase64: string;
+  width: number;
+  height: number;
+  deviceLabel: string;
+  urlOrActivity: string;
+  capturedAt: string;
+  /** Set when the image was scaled down (maxWidth): screenshot px ÷ scale = interact() CSS px. */
+  scale?: number;
+}
+
+export interface InspectResult {
+  surface: SurfaceType;
+  urlOrActivity: string;
+  elements: DomInspectContext[];
+  consoleErrors: string[];
+}
+
+export interface InteractPayload {
+  surface: SurfaceType;
+  action:
+    | 'click'
+    | 'type'
+    | 'scroll'
+    | 'navigate'
+    | 'rotate'
+    | 'switch_device'
+    | 'keyevent'
+    | 'swipe';
+  x?: number;
+  y?: number;
+  endX?: number;
+  endY?: number;
+  text?: string;
+  deltaY?: number;
+  url?: string;
+  deviceProfileId?: string;
+  desktopPresetId?: string;
+  keyCode?: string;
+}
+
+export interface AddAiAnnotationPayload {
+  surface: SurfaceType;
+  rect: NormalizedRect;
+  comment: string;
+  routeOrActivity?: string;
+  deviceLabel?: string;
+}
+
+export interface UpdateAnnotationStatusPayload {
+  id: string;
+  status: AnnotationStatus;
+  resolutionNote?: string;
+}
+
+export interface WaitForReloadResult {
+  reloaded: boolean;
+  durationMs: number;
+  lastReloadAt: string | null;
+  errorMessage: string | null;
+}
+
+/** Another version of the open project (sibling folder of the same project, e.g. "Acme-2.0"). */
+export interface WorkbenchVersionEntry {
+  id: string;
+  name: string;
+  /** static = a built version that opens instantly; project = needs its own dev server (opens as the project). */
+  kind: 'static' | 'project';
+  location: string;
+  remote: boolean;
+  modifiedAt: number;
+  detail?: string;
+}
+
+export interface WorkbenchVersionRef {
+  id: string;
+  name: string;
+  url: string;
+}
+
+/** What the previews show: active = a version instead of live (null = live), compare = split view next to desktop. */
+export interface WorkbenchVersionView {
+  active: WorkbenchVersionRef | null;
+  compare: WorkbenchVersionRef | null;
+}
+
+export interface WorkbenchVersionsResult {
+  current: { name: string; location: string } | null;
+  versions: WorkbenchVersionEntry[];
+  view: WorkbenchVersionView;
+  error?: string;
+}
+
+export interface ShowVersionPayload {
+  /** Version id to show in desktop + phone; "live" (or null) = back to the live dev server; omitted = unchanged. */
+  id?: string | null;
+  /** Version id to show next to the desktop preview; null = end the split view; omitted = unchanged. */
+  compareId?: string | null;
+  /** Only switch this surface (default: both desktop and phone). */
+  surface?: 'desktop' | 'mobile' | 'both';
+}
+
+export interface DiffVersionsPayload {
+  /** Version id or "live" (the open project). */
+  a: string;
+  /** Version id or "live". */
+  b: string;
+  /** Only files under this sub path (e.g. "src/components"). */
+  path?: string;
+  /** Max. diff lines returned (default 400). */
+  maxLines?: number;
+}
+
+export interface DiffVersionsResult {
+  ok: boolean;
+  detail?: string;
+  a?: { name: string; source: string };
+  b?: { name: string; source: string };
+  /** Files that differ (relative paths) with change kind. */
+  files?: { path: string; change: 'added' | 'removed' | 'modified' }[];
+  /** Unified diff of the text files (truncated to maxLines). */
+  diff?: string;
+  truncated?: boolean;
+}
+
+export interface ShowVersionResult {
+  ok: boolean;
+  detail?: string;
+  view: WorkbenchVersionView;
+}
+
+export interface EnsureDevPayload {
+  /** Project folder (server path of the chat, or a local path); omitted = the project open now. */
+  project?: string;
+  /** Replace the running dev server with a fresh start. */
+  restart?: boolean;
+  /** Max wait for "ready" in ms (default 180000). */
+  timeoutMs?: number;
+}
+
+export interface EnsureDevResult {
+  ok: boolean;
+  project: string | null;
+  status: string;
+  url: string | null;
+  waitedMs: number;
+  detail?: string;
+  /** Last error lines of the dev server (only when not ok). */
+  errors?: string[];
+}
+
+export interface GetErrorsPayload {
+  /** The AI's project folder (cwd); errors only when the Workbench shows this project. */
+  project?: string;
+  /** Keep the errors (default: they count as read once returned). */
+  keep?: boolean;
+}
+
+export interface GetErrorsResult {
+  project: string | null;
+  /** false = the Workbench shows another project right now. */
+  matches: boolean;
+  devStatus: string;
+  errors: { source: 'server' | 'seite'; text: string; count: number; firstSeen: string; lastSeen: string }[];
+  total: number;
+}
+
+export interface WorkbenchRpcApi {
+  getState(): Promise<WorkbenchStateSnapshot>;
+  capture(surface: SurfaceType, includeAnnotations?: boolean, maxWidth?: number): Promise<CaptureResult>;
+  inspect(surface: SurfaceType): Promise<InspectResult>;
+  interact(payload: InteractPayload): Promise<{ ok: boolean; detail?: string }>;
+  getAnnotations(statusFilter?: AnnotationStatus | 'all'): Promise<UIAnnotation[]>;
+  addAiAnnotation(payload: AddAiAnnotationPayload): Promise<UIAnnotation>;
+  updateAnnotationStatus(payload: UpdateAnnotationStatusPayload): Promise<UIAnnotation | null>;
+  waitForReload(timeoutMs?: number): Promise<WaitForReloadResult>;
+  /** Optional (newer desktops): versions of the open project. */
+  listVersions?(refresh?: boolean): Promise<WorkbenchVersionsResult>;
+  /** Optional (newer desktops): switch / compare versions in the previews. */
+  showVersion?(payload: ShowVersionPayload): Promise<ShowVersionResult>;
+  /** Optional (newer desktops): compare the source of two versions locally (no screenshots, no tokens spent on images). */
+  diffVersions?(payload: DiffVersionsPayload): Promise<DiffVersionsResult>;
+  /** Optional (newer desktops): open a project if needed and get its dev server ready. */
+  ensureDev?(payload: EnsureDevPayload): Promise<EnsureDevResult>;
+  /** Optional (newer desktops): errors of the open project since the last check. */
+  getErrors?(payload: GetErrorsPayload): Promise<GetErrorsResult>;
+  /** Optional (newer desktops): the open project's whiteboard ('collab' default or 'ai' doc board). */
+  getWhiteboard?(payload: { project?: string; board?: import('./whiteboard.js').WbBoardSlot }): Promise<WhiteboardGetResult>;
+  /** Optional (newer desktops): add / change / delete whiteboard content (notes, shapes, flowcharts). */
+  applyWhiteboard?(payload: WhiteboardApplyPayload): Promise<WhiteboardApplyResult & { project: string | null }>;
+  /** Live "AI is working here" frame on the board (null = remove). */
+  claimWhiteboard?(payload: {
+    claim: import('./whiteboard.js').WhiteboardClaim | null;
+    board?: import('./whiteboard.js').WbBoardSlot;
+    project?: string;
+  }): Promise<{ ok: boolean; shown: boolean; area?: import('./whiteboard.js').WbBounds | null; detail?: string }>;
+}
+
+export interface WhiteboardGetResult extends WhiteboardSummary {
+  /** false = the Workbench shows another project than `project`. */
+  matches: boolean;
+}

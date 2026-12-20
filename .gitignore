@@ -1,0 +1,14 @@
+node_modules/
+dist/
+dist-app/
+dist-electron/
+release/
+*.tsbuildinfo
+.DS_Store
+Thumbs.db
+*.log
+.t3workbench-cache/
+
+# Internal planning notes (kept locally, not published)
+docs/0*.md
+docs/redesign/
