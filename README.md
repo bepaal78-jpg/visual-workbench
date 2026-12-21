@@ -57,6 +57,8 @@ It works with any web stack the dev-server manager can detect (Vite, Next.js, El
 
 **Windows (x64):** download `Visual-Workbench-Setup-<version>.exe` from the [latest release](https://github.com/bepaal78-jpg/visual-workbench/releases/latest) and run it. It installs for your user only, so you don't need admin rights. It adds Start menu and desktop shortcuts, and you can remove it under *Apps* in Windows Settings. The build isn't code-signed yet, so Windows SmartScreen may ask once: choose *More info*, then *Run anyway*. Prefer no installer? Unzip `Visual-Workbench-<version>-win-x64.zip` and run `Visual Workbench.exe`.
 
+The app updates itself: it checks the latest GitHub release (and, if you connected SSH servers, `~/.t3-workbench/releases/` on them) and shows an update button in the top bar once a newer version is downloaded. A click restarts into the new version; if it fails to start twice, the previous one runs again.
+
 On Linux and macOS, run it from source (below).
 
 ## Run from source
@@ -112,6 +114,8 @@ npm run build
 npm run typecheck
 npm test
 ```
+
+Shipping an update: `npm run release -- --no-bump --github` builds the small update package (`workbench-<version>.tar.gz` + `latest.json`) and attaches it to the GitHub release `v<version>`. Without `--no-servers` it is also uploaded to your SSH servers.
 
 | Package | Description |
 | --- | --- |

@@ -1,6 +1,6 @@
 {
   "name": "visual-workbench",
-  "version": "0.1.101",
+  "version": "0.1.102",
   "description": "Visual coding workbench for AI agents: live desktop and phone previews side by side, visual markers sent to the chat, a shared whiteboard and a built-in MCP server.",
   "license": "MIT",
   "private": true,

@@ -19,6 +19,10 @@ import type { SshEnvironment } from './t3Environments.js';
  */
 
 export const RELEASE_DIR = '~/.t3-workbench/releases';
+/** Public releases: every GitHub release carries `latest.json` + `workbench-<version>.tar.gz`. */
+export const GITHUB_REPO = process.env['WB_UPDATE_REPO'] || 'bepaal78-jpg/visual-workbench';
+const githubAsset = (tag: string, file: string): string =>
+  tag === 'latest' ? `https://github.com/${GITHUB_REPO}/releases/latest/download/${file}` : `https://github.com/${GITHUB_REPO}/releases/download/${tag}/${file}`;
 const MAX_BYTES = 64 * 1024 * 1024;
 
 export interface ReleaseManifest {
@@ -121,6 +125,35 @@ function fetchRemoteFile(env: SshEnvironment, remotePath: string, maxBytes: numb
   });
 }
 
+/** Downloads over https (redirects followed), capped at maxBytes. */
+async function fetchHttps(url: string, maxBytes: number, timeoutMs: number, onProgress?: (bytes: number) => void): Promise<Buffer> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: ctrl.signal, redirect: 'follow', headers: { 'user-agent': 'visual-workbench-updater', 'cache-control': 'no-cache' } });
+    if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+    const chunks: Buffer[] = [];
+    let total = 0;
+    const reader = res.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > maxBytes) {
+        ctrl.abort();
+        throw new Error('Datei größer als angekündigt');
+      }
+      chunks.push(Buffer.from(value));
+      onProgress?.(total);
+    }
+    return Buffer.concat(chunks);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+type UpdateSource = { kind: 'ssh'; env: SshEnvironment; label: string } | { kind: 'github'; label: string };
+
 function extractTarGz(archive: string, dest: string): Promise<void> {
   const tar = process.platform === 'win32' ? path.join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
   return new Promise((resolve, reject) => {
@@ -142,6 +175,8 @@ export interface UpdaterOptions {
   /** Folder of the running version (kept when cleaning up). */
   runningRoot: string;
   listEnvironments: () => Promise<SshEnvironment[]>;
+  /** Also look for releases on GitHub (default true). */
+  github?: boolean;
   onChange: (state: UpdateState) => void;
   log: (...a: unknown[]) => void;
 }
@@ -157,6 +192,9 @@ export class Updater {
 
   private progress: number | undefined;
   private updatedFrom: string | undefined;
+  private githubCheckedAt = 0;
+  /** Newest manifest GitHub reported (kept between throttled checks). */
+  private githubManifest: ReleaseManifest | null = null;
 
   constructor(private readonly opts: UpdaterOptions) {
     this.status = opts.enabled ? 'idle' : 'off';
@@ -247,30 +285,48 @@ export class Updater {
     }
   }
 
-  async check(): Promise<UpdateState> {
+  async check(manual = false): Promise<UpdateState> {
     if (!this.opts.enabled || this.busy || this.status === 'restarting') return this.state();
     this.busy = true;
     try {
       // A staged update stays "ready" (button visible) while the background check runs.
       if (this.status !== 'ready') this.set('checking', 'Suche nach Updates …');
-      const envs = await this.opts.listEnvironments();
-      let best: { env: SshEnvironment; manifest: ReleaseManifest } | null = null;
-      for (const env of envs) {
+      const envs = await this.opts.listEnvironments().catch(() => [] as SshEnvironment[]);
+      let best = null as { source: UpdateSource; manifest: ReleaseManifest } | null;
+      const consider = (source: UpdateSource, manifest: ReleaseManifest | null): void => {
+        if (manifest && (!best || compareVersions(manifest.version, best.manifest.version) > 0)) best = { source, manifest };
+      };
+      const checks: Promise<void>[] = envs.map(async (env) => {
         try {
           const out = (await runRemotePython(env, READ_MANIFEST_PY, [], 20_000)).trim().split(/\r?\n/).pop() ?? 'null';
-          const manifest = parseManifest(JSON.parse(out));
-          if (manifest && (!best || compareVersions(manifest.version, best.manifest.version) > 0)) best = { env, manifest };
+          consider({ kind: 'ssh', env, label: env.label }, parseManifest(JSON.parse(out)));
         } catch (err) {
           this.opts.log(`update check on ${env.label} failed:`, (err as Error).message);
         }
+      });
+      // GitHub at most every 10 minutes in the background (manual checks always).
+      if (this.opts.github !== false && (manual || Date.now() - this.githubCheckedAt > 10 * 60_000)) {
+        this.githubCheckedAt = Date.now();
+        checks.push(
+          (async () => {
+            try {
+              const raw = await fetchHttps(githubAsset('latest', 'latest.json'), 64 * 1024, 20_000);
+              this.githubManifest = parseManifest(JSON.parse(raw.toString('utf8')));
+            } catch (err) {
+              this.opts.log('update check on GitHub failed:', (err as Error).message);
+            }
+          })(),
+        );
       }
+      await Promise.all(checks);
+      if (this.opts.github !== false) consider({ kind: 'github', label: 'GitHub' }, this.githubManifest);
       this.checkedAt = new Date().toISOString();
       if (!best || compareVersions(best.manifest.version, this.opts.currentVersion) <= 0) {
         this.latest = undefined;
         this.set('uptodate', `Workbench ist aktuell (Version ${this.opts.currentVersion}).`);
         return this.state();
       }
-      const { env, manifest } = best;
+      const { source, manifest } = best;
       this.latest = manifest.version;
       if (manifest.version === this.badVersion()) {
         this.set('error', `Version ${manifest.version} ist auf diesem Gerät nicht gestartet – warte auf eine neuere.`);
@@ -283,20 +339,24 @@ export class Updater {
       this.progress = 0;
       this.set('downloading', `Lade Version ${manifest.version} …`);
       let shown = 0;
-      const data = await fetchRemoteFile(env, `${RELEASE_DIR}/${manifest.file}`, manifest.size, 5 * 60_000, (bytes) => {
+      const onProgress = (bytes: number): void => {
         const p = Math.min(1, bytes / manifest.size);
         if (p - shown < 0.04 && p < 1) return; // ≤ 25 window updates per download
         shown = p;
         this.progress = p;
         this.set('downloading', `Lade Version ${manifest.version} … ${Math.round(p * 100)} %`);
-      });
+      };
+      const data =
+        source.kind === 'ssh'
+          ? await fetchRemoteFile(source.env, `${RELEASE_DIR}/${manifest.file}`, manifest.size, 5 * 60_000, onProgress)
+          : await fetchHttps(githubAsset(`v${manifest.version}`, manifest.file), manifest.size, 5 * 60_000, onProgress);
       const sum = createHash('sha256').update(data).digest('hex');
       if (data.length !== manifest.size || sum !== manifest.sha256) throw new Error('Prüfsumme stimmt nicht – Download verworfen');
       this.progress = undefined;
       this.set('installing', `Version ${manifest.version} wird vorbereitet …`);
       await this.stage(manifest, data);
       this.set('ready', `Version ${manifest.version} ist bereit – startet beim nächsten Neustart.`);
-      this.opts.log(`update ${manifest.version} staged from ${env.label}`);
+      this.opts.log(`update ${manifest.version} staged from ${source.label}`);
     } catch (err) {
       this.set('error', `Update fehlgeschlagen: ${(err as Error).message}`);
     } finally {

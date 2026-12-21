@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.102] - 2026-12-21
+
+### Fixed
+- In-app updates work again. The app now also checks the latest GitHub release, so the update button shows up for every new release, with or without your own server.
+
+### Changed
+- `npm run release` can attach the update package to the GitHub release (`--github`), ship the current version (`--no-bump`), keep a copy (`--out`) and skip SSH servers (`--no-servers`). The public manifest carries no host name.
+
 ## [0.1.101] - 2026-12-21
 
 ### Fixed
@@ -118,7 +126,8 @@ First public release.
 - Built-in MCP server, so agents can see and drive the previews.
 - Remote projects over SSH, mirrored on your PC.
 
-[Unreleased]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.101...HEAD
+[Unreleased]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.102...HEAD
+[0.1.102]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.101...v0.1.102
 [0.1.101]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.100...v0.1.101
 [0.1.100]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.99...v0.1.100
 [0.1.99]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.98...v0.1.99

@@ -4,13 +4,18 @@
 //   npm run release                 patch +1 (0.1.0 → 0.1.1)
 //   npm run release -- --minor      minor +1
 //   npm run release -- --skip-tests
+//   npm run release -- --no-bump    ship the version already in package.json
+//   npm run release -- --github     also attach the update package to the GitHub release v<version>
+//                                   (needs gh; the release must exist) – public installs update from there
+//   npm run release -- --out <dir>  keep a copy of the update package + latest.json in <dir>
+//   npm run release -- --no-servers skip the SSH servers
 //
 // Builds on THIS device (never on the server), packs only the app code (~1 MB), uploads it via the
 // SSH connections of T3 desktop to ~/.t3-workbench/releases/ and updates latest.json there.
 // dist-app is not touched, so a running Workbench may stay open.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -27,7 +32,11 @@ const run = (cmd, a) => {
 const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
 const previous = pkg.version;
 const [maj, min, pat] = previous.split('.').map(Number);
-const next = args.includes('--minor') ? `${maj}.${min + 1}.0` : `${maj}.${min}.${pat + 1}`;
+const next = args.includes('--no-bump') ? previous : args.includes('--minor') ? `${maj}.${min + 1}.0` : `${maj}.${min}.${pat + 1}`;
+const outIdx = args.indexOf('--out');
+const outDir = outIdx >= 0 ? path.resolve(args[outIdx + 1] ?? '') : null;
+const toGithub = args.includes('--github');
+const toServers = !args.includes('--no-servers');
 console.log(`Workbench ${previous} → ${next}`);
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'wb-release-'));
@@ -51,13 +60,30 @@ try {
   const sha256 = createHash('sha256').update(data).digest('hex');
   const manifest = { version: next, file, sha256, size: statSync(archive).size, publishedAt: new Date().toISOString(), from: os.hostname() };
   console.log(`Paket ${file}: ${manifest.size} Bytes, sha256 ${sha256}`);
+  // Public copy: no host name in the manifest.
+  const publicManifest = { ...manifest };
+  delete publicManifest.from;
+  const manifestFile = path.join(tmp, 'latest.json');
+  writeFileSync(manifestFile, `${JSON.stringify(publicManifest, null, 2)}\n`);
+  let published = 0;
+  if (outDir) {
+    mkdirSync(outDir, { recursive: true });
+    copyFileSync(archive, path.join(outDir, file));
+    copyFileSync(manifestFile, path.join(outDir, 'latest.json'));
+    console.log(`✓ Kopie in ${outDir}`);
+  }
+  if (toGithub) {
+    run('gh', ['release', 'upload', `v${next}`, archive, manifestFile, '--clobber']);
+    console.log(`✓ an GitHub-Release v${next} angehängt`);
+    published++;
+  }
 
   const mainDir = pathToFileURL(path.join(root, 'apps', 'desktop', 'dist-electron', 'main') + path.sep).href;
   const { readDesktopCatalog, sshEnvironmentsFrom } = await import(mainDir + 't3Environments.js');
   const { runRemotePython, sshBaseArgs, sshExecutable } = await import(mainDir + 'remoteMirror.js');
-  const catalog = await readDesktopCatalog();
+  const catalog = toServers ? await readDesktopCatalog().catch(() => null) : null;
   const envs = catalog ? sshEnvironmentsFrom(catalog) : [];
-  if (!envs.length) throw new Error('Keine SSH-Server in T3 Code gefunden – nichts veröffentlicht.');
+  if (!envs.length && !published) throw new Error('Keine SSH-Server in T3 Code gefunden – nichts veröffentlicht (oder --github nutzen).');
 
   const upload = (env) =>
     new Promise((resolve, reject) => {
@@ -92,7 +118,6 @@ for p in olds[:-3]:
 print('ok')
 `;
 
-  let published = 0;
   for (const env of envs) {
     try {
       await upload(env);
@@ -104,12 +129,14 @@ print('ok')
       console.error(`✗ ${env.label}: ${err.message}`);
     }
   }
-  if (!published) throw new Error('Auf keinem Server veröffentlicht.');
+  if (!published) throw new Error('Nirgends veröffentlicht.');
   console.log(`\nVersion ${next} ist raus. Alle Workbenches laden sie in den nächsten 30 Minuten (oder beim Start) und nutzen sie nach dem nächsten Neustart.`);
   console.log('Hinweis: dist-app wurde nicht neu gebaut – die laufende Workbench aktualisiert sich selbst wie jedes andere Gerät.');
 } catch (err) {
-  pkg.version = previous;
-  writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
+  if (next !== previous) {
+    pkg.version = previous;
+    writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
+  }
   console.error(`\nRelease abgebrochen: ${err.message} (Version bleibt ${previous})`);
   process.exitCode = 1;
 } finally {

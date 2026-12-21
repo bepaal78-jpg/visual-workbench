@@ -3016,7 +3016,7 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     log,
   });
   handle(IPC_CHANNELS.UPDATE_GET, () => updater.state());
-  handle(IPC_CHANNELS.UPDATE_CHECK, () => updater.check());
+  handle(IPC_CHANNELS.UPDATE_CHECK, () => updater.check(true));
   const previewOriginState = () => {
     const active = previewOrigin.previewOriginStatus();
     return {
