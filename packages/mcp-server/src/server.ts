@@ -414,6 +414,29 @@ export function createWorkbenchMcpServer(options: CreateWorkbenchMcpServerOption
   );
 
   server.registerTool(
+    'workbench_install_on_phone',
+    {
+      title: 'Install the app on the user\'s phone',
+      description:
+        'Builds the Android app of the open project on the user\'s PC (debug build in the PC copy of the project – the server does no build work; build:false = newest existing APK, fetched from the server if needed) and installs + starts it on the phone connected there via adb (USB or wireless debugging). Waits for the phone if it is not connected yet. Use this instead of running adb yourself – the phone is connected to the PC, not to the server. Same as the "Auf mein Handy laden" button.',
+      inputSchema: {
+        build: z.boolean().optional().describe('Build a fresh APK first (default true); false = install the newest existing APK'),
+        waitMs: z.number().int().min(0).max(3600000).optional().describe('How long to wait for a connected phone (default 600000)'),
+        timeoutMs: z.number().int().min(0).max(900000).optional().describe('How long this call waits for the result (default 600000; 0 = start and return)'),
+        status: z.boolean().optional().describe('Only return the status of the current/last run'),
+        cancel: z.boolean().optional().describe('Abort the running install'),
+      },
+    },
+    ({ build, waitMs, timeoutMs, status, cancel }) =>
+      guarded(async () => {
+        if (!rpc.installOnPhone) return fail('This Workbench version cannot install on the phone – update the Workbench.');
+        const r = await rpc.installOnPhone(stripUndefined({ build, waitMs, timeoutMs, status, cancel }));
+        if (r.running) return ok(json({ running: true, step: r.step, detail: r.detail, next: 'Still running – call again with status:true later.' }));
+        return r.ok || status || cancel ? ok(json(r)) : fail(JSON.stringify(r));
+      }),
+  );
+
+  server.registerTool(
     'workbench_get_errors',
     {
       title: 'Errors of the running project',

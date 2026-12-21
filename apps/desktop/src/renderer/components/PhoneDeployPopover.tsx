@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Globe, LoaderCircle, Package, QrCode, RefreshCw, SendToBack, Wifi, X } from 'lucide-react';
+import { Download, Globe, LoaderCircle, Package, QrCode, RefreshCw, SendToBack, Smartphone, Wifi, X } from 'lucide-react';
 import { renderSVG } from 'uqr';
 import { useWorkbenchState } from '../state/WorkbenchContext';
-import type { AdbDeployResult } from '../types/workbenchApi';
+import type { AdbDeployResult, PhoneInstallStatus } from '../types/workbenchApi';
 import { cn, displayUrl } from '../lib/format';
 import { Button, IconButton, StatusDot, TextInput } from './ui';
 
@@ -51,9 +51,45 @@ function makeQrSession(): { service: string; password: string; payload: string }
  * "Aufs Handy": put the current project on a real Android phone –
  * QR-code wireless pairing (Android 11+), saved auto-reconnect, live preview (adb reverse), or APK install.
  */
+/** Live status of "Auf mein Handy laden" (the run continues in the main process when the panel closes). */
+function usePhoneInstall(): PhoneInstallStatus | null {
+  const { api, notify } = useWorkbenchState();
+  const [status, setStatus] = useState<PhoneInstallStatus | null>(null);
+  useEffect(() => {
+    if (!api.phoneInstall) return;
+    let alive = true;
+    void api
+      .phoneInstall({ status: true })
+      .then((s) => alive && setStatus(s))
+      .catch(() => undefined);
+    const off = api.onPhoneInstall?.((s) => setStatus(s));
+    return () => {
+      alive = false;
+      off?.();
+    };
+  }, [api]);
+  const last = useRef<string>('');
+  useEffect(() => {
+    if (!status || status.running || !status.finishedAt) return;
+    const key = `${status.finishedAt}:${status.step}`;
+    if (last.current === '') {
+      last.current = key; // state from before this window opened: no toast
+      return;
+    }
+    if (last.current === key) return;
+    last.current = key;
+    if (status.step !== 'cancelled') notify(status.ok ? 'ok' : 'error', status.detail);
+  }, [status, notify]);
+  useEffect(() => {
+    if (status?.running && last.current === '') last.current = 'running';
+  }, [status]);
+  return status;
+}
+
 export function PhoneDeployButton({ previewUrl }: { previewUrl: string }) {
   const [open, setOpen] = useState(false);
   const btnRef = useRef<HTMLButtonElement | null>(null);
+  const install = usePhoneInstall();
   return (
     <>
       <button
@@ -67,15 +103,15 @@ export function PhoneDeployButton({ previewUrl }: { previewUrl: string }) {
           open ? 'bg-white/[0.12] text-fg' : 'bg-white/[0.04] text-muted hover:bg-white/[0.08] hover:text-fg',
         )}
       >
-        <SendToBack size={11} />
+        {install?.running ? <LoaderCircle size={11} className="animate-spin" /> : <SendToBack size={11} />}
         <span className="hidden @min-[400px]:inline">Aufs Handy</span>
       </button>
-      {open && <DeployPanel anchor={btnRef.current} previewUrl={previewUrl} onClose={() => setOpen(false)} />}
+      {open && <DeployPanel anchor={btnRef.current} previewUrl={previewUrl} install={install} onClose={() => setOpen(false)} />}
     </>
   );
 }
 
-function DeployPanel({ anchor, previewUrl, onClose }: { anchor: HTMLElement | null; previewUrl: string; onClose: () => void }) {
+function DeployPanel({ anchor, previewUrl, install, onClose }: { anchor: HTMLElement | null; previewUrl: string; install: PhoneInstallStatus | null; onClose: () => void }) {
   const { api, state, notify } = useWorkbenchState();
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState<{ top: number; left: number }>({ top: 80, left: 80 });
@@ -251,6 +287,69 @@ function DeployPanel({ anchor, previewUrl, onClose }: { anchor: HTMLElement | nu
         </p>
       )}
 
+      {/* one click: build → APK → wait for phone → install + start */}
+      {api.phoneInstall ? (
+        <div className="mb-3" data-phone-deploy="install-app">
+          {install?.running ? (
+            <div className="rounded-[12px] bg-white/[0.06] px-2.5 py-2" role="status" data-phone-deploy="install-status">
+              <div className="flex items-center gap-2 text-fg">
+                <LoaderCircle size={12} className="shrink-0 animate-spin" />
+                <span className="min-w-0 flex-1 leading-snug">{install.detail}</span>
+              </div>
+              <Button size="xs" variant="subtle" className="mt-1.5" data-phone-deploy="install-cancel" onClick={() => void api.phoneInstall!({ cancel: true })}>
+                Abbrechen
+              </Button>
+            </div>
+          ) : (
+            <>
+              <Button
+                variant="primary"
+                size="sm"
+                className="w-full justify-start"
+                icon={<Smartphone size={12} />}
+                data-phone-deploy="install-build"
+                onClick={() => void api.phoneInstall!({ build: true }).catch(() => undefined)}
+              >
+                App bauen & auf mein Handy laden
+              </Button>
+              <Button
+                size="sm"
+                variant="subtle"
+                className="mt-1 w-full justify-start"
+                icon={<Package size={12} />}
+                data-phone-deploy="install-apk"
+                onClick={() => void api.phoneInstall!({ build: false }).catch(() => undefined)}
+              >
+                Ohne Neubau: letzte APK installieren
+              </Button>
+              {install && install.step !== 'idle' && install.finishedAt ? (
+                <p className={cn('mt-1 text-[11px] leading-snug', install.ok ? 'text-ok' : 'text-danger')} data-phone-deploy="install-result">
+                  {install.detail}
+                </p>
+              ) : (
+                <p className="mt-1 text-[11px] leading-snug text-faint">
+                  Baut auf diesem PC (Debug-Build) und installiert die App, sobald dein Handy verbunden ist (USB oder WLAN). Der Server rechnet nicht mit.
+                </p>
+              )}
+            </>
+          )}
+        </div>
+      ) : (
+        <>
+          <Button
+            size="sm"
+            className="w-full justify-start"
+            disabled={!supported || !!busy || !active}
+            icon={busy === 'apk' ? <LoaderCircle size={12} className="animate-spin" /> : <Download size={12} />}
+            data-phone-deploy="install-apk"
+            onClick={() => void act('apk', () => api.adbInstallApk!({}))}
+          >
+            Gebaute App (APK) installieren & starten
+          </Button>
+          <p className="mt-1 mb-3 text-[11px] text-faint">Nimmt die neueste APK aus dem Projektordner.</p>
+        </>
+      )}
+
       {/* live preview */}
       <Button
         variant="primary"
@@ -270,19 +369,6 @@ function DeployPanel({ anchor, previewUrl, onClose }: { anchor: HTMLElement | nu
             ? 'Keine Vorschau-URL erkannt.'
             : 'Zuerst den Dev-Server starten.'}
       </p>
-
-      {/* APK */}
-      <Button
-        size="sm"
-        className="w-full justify-start"
-        disabled={!supported || !!busy || !active}
-        icon={busy === 'apk' ? <LoaderCircle size={12} className="animate-spin" /> : <Package size={12} />}
-        data-phone-deploy="install-apk"
-        onClick={() => void act('apk', () => api.adbInstallApk!({}))}
-      >
-        Gebaute App (APK) installieren & starten
-      </Button>
-      <p className="mt-1 mb-3 text-[11px] text-faint">Nimmt die neueste APK aus dem Projektordner.</p>
 
       {/* QR pairing */}
       <Button

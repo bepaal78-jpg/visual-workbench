@@ -29,6 +29,8 @@ import { DEFAULT_WORKBENCH_RPC_PORT } from '@visual-workbench/core';
  *   POST /versions/show  { id?, compareId? }               → ShowVersionResult
  *   POST /dev/ensure     { project?, restart?, timeoutMs? } → EnsureDevResult
  *   POST /errors         { project?, keep? }                → GetErrorsResult
+ *   POST /phone/install  { build?, waitMs?, timeoutMs?, cancel? } → PhoneInstallStatus
+ *   GET  /phone/status                                      → PhoneInstallStatus
  *
  * GET with query parameters is accepted for /capture, /inspect and /wait-for-reload too.
  * Errors: HTTP 4xx/5xx with `{ "error": "message" }`.
@@ -345,6 +347,20 @@ export class WorkbenchRpcServer {
           b,
           ...(typeof sub === 'string' && sub ? { path: sub } : {}),
           ...(typeof maxLines === 'number' && Number.isFinite(maxLines) ? { maxLines: Math.max(20, Math.min(4000, Math.round(maxLines))) } : {}),
+        });
+      }
+      case '/phone/install':
+      case '/phone/status': {
+        if (!this.api.installOnPhone) throw new HttpError(404, 'installOnPhone is not supported by this Workbench');
+        if (route === '/phone/status') return this.api.installOnPhone({ status: true });
+        requirePost();
+        const waitMs = Number(input['waitMs']);
+        const timeoutMs = Number(input['timeoutMs']);
+        return this.api.installOnPhone({
+          ...(input['build'] === false || input['build'] === 'false' ? { build: false } : {}),
+          ...(Number.isFinite(waitMs) && waitMs >= 0 ? { waitMs: Math.min(waitMs, 3_600_000) } : {}),
+          ...(Number.isFinite(timeoutMs) && timeoutMs >= 0 ? { timeoutMs: Math.min(timeoutMs, 900_000) } : {}),
+          ...(asBool(input['cancel']) ? { cancel: true } : {}),
         });
       }
       case '/errors': {

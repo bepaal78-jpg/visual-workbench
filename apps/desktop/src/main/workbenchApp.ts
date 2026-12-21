@@ -100,7 +100,7 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     versionsMod,
     { McpConnector },
     { NativeDockService },
-    { Updater },
+    { Updater, fetchRemoteFile },
     { ProfileSync, extractSyncConfig, projectSyncKey },
     { WhiteboardStore, localWhiteboardKey, whiteboardSlotKey },
     { LidGuard },
@@ -108,6 +108,7 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     { ErrorCollector },
     { RemoteActivityWatcher },
     serverReg,
+    phoneMod,
   ] = await Promise.all([
       import('@visual-workbench/core'),
       import('@visual-workbench/adapters'),
@@ -135,6 +136,7 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
       import('./autoErrors.js'),
       import('./remoteActivity.js'),
       import('./serverRegistry.js'),
+      import('./phoneInstall.js'),
     ]);
   const { IPC_CHANNELS, DEFAULT_WORKBENCH_RPC_PORT } = core;
 
@@ -1775,6 +1777,94 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     }
   });
 
+  /* ---- "Auf mein Handy laden": build (server/PC) → APK → wait for phone → install + start ---- */
+  /** Runs a command, line by line, until exit 0; the abort signal kills it. */
+  const streamCommand = (cmd: string, args: string[], opts: { cwd?: string; shell?: boolean }, onLine: (l: string) => void, signal: AbortSignal, timeoutMs: number): Promise<void> =>
+    new Promise((resolve, reject) => {
+      const child = spawn(cmd, args, { cwd: opts.cwd, shell: opts.shell ?? false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      let buf = '';
+      const feed = (d: Buffer) => {
+        buf += d.toString('utf8');
+        const lines = buf.split(/\r?\n|\r/);
+        buf = lines.pop() ?? '';
+        lines.forEach(onLine);
+      };
+      child.stdout.on('data', feed);
+      child.stderr.on('data', feed);
+      const kill = () => child.kill();
+      const timer = setTimeout(kill, timeoutMs);
+      signal.addEventListener('abort', kill);
+      child.once('error', (e) => {
+        clearTimeout(timer);
+        reject(e);
+      });
+      child.once('exit', (code) => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', kill);
+        if (buf) onLine(buf);
+        if (code === 0) resolve();
+        else reject(new Error(signal.aborted ? 'abgebrochen' : code === null ? 'Zeitlimit überschritten' : `Code ${code}`));
+      });
+    });
+  const BUILD_TIMEOUT = 30 * 60_000;
+  const phone = new phoneMod.PhoneInstaller({
+    remote: () => {
+      const env = mirrorEnv;
+      const root = mirror?.remoteRoot;
+      if (!env || !root) return null;
+      return {
+        key: `${env.environmentId}:${root}`,
+        scan: async () => phoneMod.parseScan(await runRemotePython(env, phoneMod.SCAN_PY, [root], 60_000)),
+        fetch: (apk, onBytes) => fetchRemoteFile(env, shQuote(apk.path), apk.size, 15 * 60_000, onBytes),
+      };
+    },
+    localMirror: () => {
+      const local = mirror && mirrorEnv ? mirrorPathFor(mirrorBase, mirrorEnv, mirror.remoteRoot) : null;
+      return local && existsSync(local) ? local : null;
+    },
+    localProject: () => store.getConfig().projectPath ?? null,
+    scanLocal: (root) => phoneMod.scanLocal(root, (r) => adbDeploy.findApks(r, 8, 50)),
+    buildLocal: (dir, cmd, onLine, signal) => streamCommand(cmd, [], { cwd: dir, shell: true }, onLine, signal, BUILD_TIMEOUT),
+    cacheDir: path.join(app.getPath('userData'), 'phone-apks'),
+    pickDevice: () => deploySerial(),
+    reconnect: async () => {
+      const saved = readLastAdb();
+      if (!saved) return;
+      try {
+        await adb.connect(saved.address);
+        await finishAdbConnect(saved.address, 'Erneut verbunden');
+      } catch {
+        const svc = adbDeploy.pickConnectService(await adb.mdnsServices(), adbDeploy.ipOfAdbAddress(saved.address));
+        if (svc) {
+          await adb.connect(svc.address);
+          await finishAdbConnect(svc.address, 'Per WLAN verbunden');
+        }
+      }
+    },
+    install: async (serial, apkPath) => {
+      await adb.install(serial, apkPath);
+    },
+    packageName: (apkPath) => adb.apkPackageName(apkPath),
+    launch: (serial, pkg) => adb.launchPackage(serial, pkg),
+    log: (msg) => log(msg),
+    onStatus: (s) => send(IPC_CHANNELS.PHONE_INSTALL_EVENT, s),
+    platform: process.platform === 'win32' ? 'win32' : 'posix',
+  });
+  supervisor.register({ name: 'phone-install', stop: () => void phone.cancel() });
+  const phoneInstall = async (input?: { build?: boolean; waitMs?: number; cancel?: boolean; status?: boolean }) => {
+    if (input?.cancel) {
+      phone.cancel();
+      return phone.getStatus();
+    }
+    if (input?.status) return phone.getStatus();
+    const waitMs = Number(input?.waitMs);
+    return phone.start({
+      build: input?.build !== false,
+      ...(Number.isFinite(waitMs) && waitMs >= 0 ? { waitMs: Math.min(waitMs, 60 * 60_000) } : {}),
+    });
+  };
+  handle(IPC_CHANNELS.PHONE_INSTALL, (input?: { build?: boolean; waitMs?: number; cancel?: boolean; status?: boolean }) => phoneInstall(input));
+
   // ------------------------------------------- live ADB screen stream (scrcpy)
   let adbStream: InstanceType<typeof adbStreamMod.AdbScreenStream> | null = null;
   const stopAdbStream = async (): Promise<void> => {
@@ -2130,6 +2220,17 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     }
     throw new Error(`Projekt nicht gefunden: ${project}`);
   };
+  rpcApi.installOnPhone = async (payload) => {
+    if (payload.cancel || payload.status) return phoneInstall(payload.cancel ? { cancel: true } : { status: true });
+    const run = phoneInstall({ ...(payload.build === false ? { build: false } : {}), ...(payload.waitMs !== undefined ? { waitMs: payload.waitMs } : {}) });
+    const timeoutMs = Math.max(0, Math.min(payload.timeoutMs ?? 600_000, 900_000));
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), timeoutMs)));
+    const done = await Promise.race([run, timeout]);
+    clearTimeout(timer);
+    return done ?? phone.getStatus();
+  };
+
   rpcApi.getErrors = async (payload) => {
     const open = store.getConfig().projectPath ?? null;
     let matches = true;

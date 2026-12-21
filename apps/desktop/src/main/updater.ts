@@ -95,8 +95,8 @@ except Exception:
     print('null')
 `;
 
-/** Reads a file from the server through ssh (`cat`), capped at maxBytes. */
-function fetchRemoteFile(env: SshEnvironment, remotePath: string, maxBytes: number, timeoutMs: number, onProgress?: (bytes: number) => void): Promise<Buffer> {
+/** Reads a file from the server through ssh (`cat`), capped at maxBytes. remotePath is put into the shell as is (quote it unless it needs ~). */
+export function fetchRemoteFile(env: SshEnvironment, remotePath: string, maxBytes: number, timeoutMs: number, onProgress?: (bytes: number) => void): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const child = spawn(sshExecutable(), [...sshBaseArgs(env), `cat ${remotePath}`], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     const chunks: Buffer[] = [];

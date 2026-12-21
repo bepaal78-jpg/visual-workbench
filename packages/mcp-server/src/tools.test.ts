@@ -175,6 +175,7 @@ describe('workbench MCP tools against a mock RPC server', () => {
       'workbench_get_state',
       'workbench_inspect_desktop',
       'workbench_inspect_mobile',
+      'workbench_install_on_phone',
       'workbench_interact_desktop',
       'workbench_interact_mobile',
       'workbench_list_versions',

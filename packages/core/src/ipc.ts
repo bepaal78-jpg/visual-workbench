@@ -43,6 +43,8 @@ export const IPC_CHANNELS = {
   ADB_OPEN_ON_DEVICE: 'workbench:adb:open-on-device',
   /** Phone: install (and start) a built APK of the project. */
   ADB_INSTALL_APK: 'workbench:adb:install-apk',
+  PHONE_INSTALL: 'workbench:phone:install',
+  PHONE_INSTALL_EVENT: 'workbench:phone:install-event',
   /** Phone: WLAN debugging (adb pair + adb connect). */
   ADB_CONNECT: 'workbench:adb:connect',
   ADB_STREAM_START: 'workbench:adb:stream-start',

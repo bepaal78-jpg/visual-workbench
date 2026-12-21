@@ -162,6 +162,29 @@ export interface EnsureDevResult {
   errors?: string[];
 }
 
+/** "Auf mein Handy laden": build → fetch APK → wait for phone → install + start. */
+export type PhoneInstallStep = 'idle' | 'scan' | 'build' | 'download' | 'wait' | 'install' | 'done' | 'error' | 'cancelled';
+
+export interface PhoneInstallStatus {
+  running: boolean;
+  step: PhoneInstallStep;
+  detail: string;
+  ok?: boolean;
+  startedAt?: number;
+  finishedAt?: number;
+  apk?: string;
+  device?: string;
+  /** Last build output lines (only after a failed build). */
+  log?: string[];
+}
+
+export interface PhoneInstallOptions {
+  /** Build a fresh APK first (default true). false = install the newest existing APK. */
+  build?: boolean;
+  /** How long to wait for a connected phone (default 10 min). */
+  waitMs?: number;
+}
+
 export interface GetErrorsPayload {
   /** The AI's project folder (cwd); errors only when the Workbench shows this project. */
   project?: string;
@@ -195,6 +218,8 @@ export interface WorkbenchRpcApi {
   diffVersions?(payload: DiffVersionsPayload): Promise<DiffVersionsResult>;
   /** Optional (newer desktops): open a project if needed and get its dev server ready. */
   ensureDev?(payload: EnsureDevPayload): Promise<EnsureDevResult>;
+  /** Optional (newer desktops): build the open project's Android app and install it on the connected phone. timeoutMs = how long this call waits (0 = return at once). */
+  installOnPhone?(payload: PhoneInstallOptions & { timeoutMs?: number; cancel?: boolean; status?: boolean }): Promise<PhoneInstallStatus>;
   /** Optional (newer desktops): errors of the open project since the last check. */
   getErrors?(payload: GetErrorsPayload): Promise<GetErrorsResult>;
   /** Optional (newer desktops): the open project's whiteboard ('collab' default or 'ai' doc board). */

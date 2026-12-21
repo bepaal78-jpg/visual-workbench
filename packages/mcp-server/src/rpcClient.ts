@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { DEFAULT_WORKBENCH_RPC_PORT } from '@visual-workbench/core';
 import type {
   EnsureDevPayload,
+  PhoneInstallOptions,
+  PhoneInstallStatus,
   GetErrorsPayload,
   GetErrorsResult,
   WhiteboardApplyPayload,
@@ -42,6 +44,8 @@ import type {
  *   GET  /versions?refresh=true
  *   POST /versions/show         body: ShowVersionPayload
  *   POST /dev/ensure            body: EnsureDevPayload
+ *   POST /phone/install         body: { build?, waitMs?, timeoutMs?, cancel? }
+ *   GET  /phone/status
  *   POST /errors                body: GetErrorsPayload
  * Errors are answered with a non-2xx status and an optional `{ "error": "message" }` body.
  */
@@ -217,6 +221,10 @@ export class WorkbenchRpcClient implements WorkbenchRpcApi {
   }
   ensureDev(payload: EnsureDevPayload): Promise<EnsureDevResult> {
     return this.request('POST', '/dev/ensure', { body: payload, timeoutMs: Math.min(600000, (payload.timeoutMs ?? 180000) + 60000) });
+  }
+  installOnPhone(payload: PhoneInstallOptions & { timeoutMs?: number; cancel?: boolean; status?: boolean }): Promise<PhoneInstallStatus> {
+    if (payload.status) return this.request('GET', '/phone/status', { timeoutMs: 15000 });
+    return this.request('POST', '/phone/install', { body: payload, timeoutMs: Math.min(960000, (payload.timeoutMs ?? 600000) + 60000) });
   }
   getErrors(payload: GetErrorsPayload): Promise<GetErrorsResult> {
     return this.request('POST', '/errors', { body: payload, timeoutMs: 15000 });
