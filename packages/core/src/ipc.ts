@@ -71,6 +71,7 @@ export const IPC_CHANNELS = {
   AI_ACTIVITY_EVENT: 'workbench:ai:activity-event',
   AI_STEP_THUMB_EVENT: 'workbench:ai:step-thumb-event',
   PREVIEW_FREEZE_EVENT: 'workbench:preview:freeze-event',
+  PREVIEW_REMOUNT_EVENT: 'workbench:preview:remount-event',
   PERF_GET: 'workbench:perf:get',
   NATIVE_DOCK_GET: 'workbench:native-dock:get',
   NATIVE_DOCK_EVENT: 'workbench:native-dock:event',

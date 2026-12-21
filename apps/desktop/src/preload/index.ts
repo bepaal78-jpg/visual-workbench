@@ -5,7 +5,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import type { IPC_CHANNELS as CoreIpcChannels } from '@visual-workbench/core' with { 'resolution-mode': 'import' };
 import type { ChatTermEvent, ServerPickFolderRequest } from '@visual-workbench/core' with { 'resolution-mode': 'import' };
-import type { AdbStreamEvent, AiActivityView, AppUpdateState, ChatEvent, DetachablePanel, NativeDockView, PreviewFreezeEvent, T3EmbedState, T3SyncState, Unsubscribe, VersionView, WhiteboardEvent, WorkbenchApi } from './api.js';
+import type { AdbStreamEvent, AiActivityView, AppUpdateState, ChatEvent, DetachablePanel, NativeDockView, PreviewFreezeEvent, PreviewRemountEvent, T3EmbedState, T3SyncState, Unsubscribe, VersionView, WhiteboardEvent, WorkbenchApi } from './api.js';
 
 /**
  * Local copy of IPC_CHANNELS: the core package is ESM-only and cannot be required from
@@ -79,6 +79,7 @@ const IPC: typeof CoreIpcChannels = {
   AI_ACTIVITY_EVENT: 'workbench:ai:activity-event',
   AI_STEP_THUMB_EVENT: 'workbench:ai:step-thumb-event',
   PREVIEW_FREEZE_EVENT: 'workbench:preview:freeze-event',
+  PREVIEW_REMOUNT_EVENT: 'workbench:preview:remount-event',
   PERF_GET: 'workbench:perf:get',
   NATIVE_DOCK_GET: 'workbench:native-dock:get',
   NATIVE_DOCK_EVENT: 'workbench:native-dock:event',
@@ -184,6 +185,7 @@ const api: WorkbenchApi = {
   onAiActivity: (cb) => subscribe<AiActivityView>(IPC.AI_ACTIVITY_EVENT, cb),
   onAiStepThumb: (cb) => subscribe<{ id: string; dataUrl: string }>(IPC.AI_STEP_THUMB_EVENT, cb),
   onPreviewFreeze: (cb) => subscribe<PreviewFreezeEvent>(IPC.PREVIEW_FREEZE_EVENT, cb),
+  onPreviewRemount: (cb) => subscribe<PreviewRemountEvent>(IPC.PREVIEW_REMOUNT_EVENT, cb),
   getPerf: () => invoke(IPC.PERF_GET),
   getNativeDock: () => invoke(IPC.NATIVE_DOCK_GET),
   onNativeDock: (cb) => subscribe<NativeDockView>(IPC.NATIVE_DOCK_EVENT, cb),

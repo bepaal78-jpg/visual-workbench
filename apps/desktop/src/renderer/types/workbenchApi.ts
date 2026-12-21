@@ -239,6 +239,7 @@ export interface WorkbenchApi {
   onAiActivity?(cb: (info: AiActivityView) => void): () => void;
   onAiStepThumb?(cb: (thumb: { id: string; dataUrl: string }) => void): () => void;
   onPreviewFreeze?(cb: (ev: { surface: 'desktop' | 'mobile'; dataUrl: string | null }) => void): () => void;
+  onPreviewRemount?(cb: (ev: { surface: 'desktop' | 'mobile' | null; reason: string }) => void): () => void;
   /** Leistungs-Wächter. */
   getPerf?(): Promise<PerfSnapshot>;
   /** Native app docked into the desktop preview (Windows). */

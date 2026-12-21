@@ -159,6 +159,8 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
       /* logging must never fail */
     }
   };
+  previewOrigin.onPreviewOriginProblem((msg) => log(msg));
+
   // Never let an unhandled async error crash the Windows GUI process silently.
   process.on('uncaughtException', (err) => log('uncaughtException:', err));
   process.on('unhandledRejection', (reason) => log('unhandledRejection:', reason));
@@ -285,6 +287,12 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
       if (!versionView.active) projectErrors.add('seite', msg);
     },
     onFreeze: (surface, dataUrl) => send(IPC_CHANNELS.PREVIEW_FREEZE_EVENT, { surface, dataUrl }),
+    onGuestGone: (surface, reason, exitCode, gaveUp) => {
+      const msg = `Vorschau${surface ? ` (${surface})` : ''}: Seitenprozess beendet – ${reason}${exitCode ? ` (Code ${exitCode})` : ''}${gaveUp ? ', Vorschau wird neu aufgebaut' : ''}`;
+      log(msg);
+      if (!versionView.active) projectErrors.add('seite', msg);
+      if (gaveUp) send(IPC_CHANNELS.PREVIEW_REMOUNT_EVENT, { surface, reason });
+    },
     // A hot full reload wiped the AI pointer: show the last edit again on the new page.
     onPageShown: (surface) => redrawAiStep(surface),
   });
@@ -1152,7 +1160,7 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     liveAlias = false;
     syncLiveAlias();
     void previewOrigin.usesGoogleSignIn(resolved).then((google) => {
-      if (!google || store.getSnapshot().config.projectPath !== resolved) return;
+      if (!google || store.getSnapshot().config.projectPath !== resolved || !previewOrigin.previewOriginStatus().active) return;
       liveAlias = true;
       syncLiveAlias();
       log('Google-Anmeldung erkannt – Live-Vorschau läuft unter der registrierten https-Adresse');

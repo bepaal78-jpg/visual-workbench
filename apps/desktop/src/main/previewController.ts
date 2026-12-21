@@ -62,6 +62,8 @@ export interface PreviewControllerDeps {
   onFreeze?(surface: SurfaceType, dataUrl: string | null): void;
   /** A live preview page finished loading and painted (e.g. after a hot full reload). */
   onPageShown?(surface: SurfaceType): void;
+  /** The renderer process of a preview page is gone; `gaveUp` = reloading did not help, recreate the webview. */
+  onGuestGone?(surface: SurfaceType | null, reason: string, exitCode: number, gaveUp: boolean): void;
 }
 
 function roleFromHints(partition: string, userAgent: string): SurfaceType | null {
@@ -175,15 +177,33 @@ export class PreviewController {
     const guestReloadGuard = new ReloadGuard({ windowMs: 60_000, maxReloads: 3, baseDelayMs: 600, maxDelayMs: 8_000 });
     wc.on('render-process-gone', (_e, details) => {
       pushError(`Renderer gone: ${details.reason}`);
-      if (details.reason !== 'clean-exit') {
-        const decision = guestReloadGuard.record(`guest:${wc.id}`);
-        if (!decision.allow) return;
-        setTimeout(() => {
-          if (!wc.isDestroyed()) wc.reload();
-        }, decision.delayMs);
-      }
+      if (details.reason === 'clean-exit') return;
+      const decision = guestReloadGuard.record(`guest:${wc.id}`);
+      // Without a renderer the webview only shows a grey area: reload a few times, then let the
+      // panel create a completely new webview (fresh guest + process) and tell the user why.
+      this.deps.onGuestGone?.(this.roleOf(wc), details.reason, details.exitCode, !decision.allow);
+      if (!decision.allow) return;
+      setTimeout(() => {
+        if (!wc.isDestroyed()) wc.reload();
+      }, decision.delayMs);
     });
     wc.on('preload-error', (_e, p, err) => pushError(`Preload error ${p}: ${err.message}`));
+    // A hung page renderer also leaves a frozen/grey preview: after 15 s let the panel recreate it.
+    let hungTimer: ReturnType<typeof setTimeout> | undefined;
+    wc.on('unresponsive', () => {
+      if (hungTimer) return;
+      hungTimer = setTimeout(() => {
+        hungTimer = undefined;
+        if (!wc.isDestroyed()) this.deps.onGuestGone?.(this.roleOf(wc), 'unresponsive', 0, true);
+      }, 15_000);
+    });
+    wc.on('responsive', () => {
+      if (hungTimer) clearTimeout(hungTimer);
+      hungTimer = undefined;
+    });
+    wc.once('destroyed', () => {
+      if (hungTimer) clearTimeout(hungTimer);
+    });
 
     const clearBlankTimer = (): void => {
       if (entry.blankTimer) {

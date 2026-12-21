@@ -71,6 +71,33 @@ export function PreviewFrame({
     };
   }, [isElectron, surface]);
 
+  // ---- Self-healing: the main process asks for a fresh webview when the page process died
+  // (or hangs) and reloading did not help – otherwise the panel would stay a grey area.
+  const [mount, setMount] = useState(0);
+  const [gone, setGone] = useState<string | null>(null);
+  const remountsRef = useRef<number[]>([]);
+  useEffect(() => {
+    if (!isElectron) return;
+    return window.workbench?.onPreviewRemount?.((ev) => {
+      if (ev.surface && ev.surface !== surface) return;
+      setStill(null);
+      const now = Date.now();
+      remountsRef.current = remountsRef.current.filter((t) => now - t < 120_000);
+      if (remountsRef.current.length >= 2) {
+        setGone(ev.reason || 'unbekannt');
+        return;
+      }
+      remountsRef.current.push(now);
+      setMount((n) => n + 1);
+    });
+  }, [isElectron, surface]);
+  const rebuild = useCallback(() => {
+    remountsRef.current = [];
+    setGone(null);
+    setStill(null);
+    setMount((n) => n + 1);
+  }, []);
+
   // ---- Electron <webview> event wiring --------------------------------------
   useEffect(() => {
     if (!isElectron) return;
@@ -99,8 +126,8 @@ export function PreviewFrame({
       el.removeEventListener('did-start-loading', onStart);
       el.removeEventListener('did-stop-loading', onStop);
     };
-    // the webview is re-keyed (remounted) when the user agent changes
-  }, [isElectron, userAgent]);
+    // the webview is re-keyed (remounted) when the user agent changes or after a crash
+  }, [isElectron, userAgent, mount]);
 
   const handleIframeLoad = useCallback(() => {
     loadRef.current?.(false);
@@ -188,7 +215,7 @@ export function PreviewFrame({
       <>
       <webview
         ref={webviewRef}
-        key={userAgent ?? 'default-ua'}
+        key={`${userAgent ?? 'default-ua'}:${mount}`}
         data-surface={surface}
         src={src}
         useragent={userAgent}
@@ -207,6 +234,23 @@ export function PreviewFrame({
           className="pointer-events-none absolute inset-0 z-[5] h-full w-full select-none"
           style={{ opacity: still.leaving ? 0 : 1, transition: 'opacity 160ms ease-out' }}
         />
+      )}
+      {gone && (
+        <div className="absolute inset-0 z-[6] flex items-center justify-center bg-black/70 p-4 text-center" role="alert">
+          <div className="max-w-xs space-y-2 text-[12px] text-white/85">
+            <div className="text-[13px] font-medium text-white">Vorschau abgestürzt</div>
+            <div>
+              Die Seite wurde mehrmals beendet. Grund: <span data-no-i18n>{gone}</span>
+            </div>
+            <button
+              type="button"
+              onClick={rebuild}
+              className="rounded-md bg-white/10 px-3 py-1 text-[12px] text-white hover:bg-white/20"
+            >
+              Vorschau neu aufbauen
+            </button>
+          </div>
+        </div>
       )}
       </>
     );

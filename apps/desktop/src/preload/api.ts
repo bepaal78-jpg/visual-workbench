@@ -278,6 +278,8 @@ export interface WorkbenchApi {
   onAiStepThumb?(cb: (thumb: { id: string; dataUrl: string }) => void): Unsubscribe;
   /** Seamless reload: a still frame of the old page covers the preview until the new page has painted (dataUrl null = remove). */
   onPreviewFreeze?(cb: (ev: PreviewFreezeEvent) => void): Unsubscribe;
+  /** The page process of a preview died and reloading did not help: recreate the webview. */
+  onPreviewRemount?(cb: (ev: PreviewRemountEvent) => void): Unsubscribe;
   /** Leistungs-Wächter: durations + CPU/RAM of the Workbench right now. */
   getPerf?(): Promise<PerfSnapshot>;
   /** Native app (Electron/Tauri/.NET/Flutter) docked into the desktop preview. */
@@ -461,6 +463,12 @@ export interface PerfSnapshot {
   totalMemMB: number;
   /** Service-Supervisor status (dev server, RPC, T3, tunnels, …). */
   services?: ServiceStatusInfo[];
+}
+
+export interface PreviewRemountEvent {
+  /** null = unknown surface: every preview panel recreates its webview. */
+  surface: 'desktop' | 'mobile' | null;
+  reason: string;
 }
 
 export interface PreviewFreezeEvent {

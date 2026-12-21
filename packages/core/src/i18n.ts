@@ -630,6 +630,9 @@ const DE_EN: Record<string, string> = {
 
   // ---------------------------------------------------------------- dev server
   'Dev-Server abgestürzt': 'Dev server crashed',
+  'Vorschau abgestürzt': 'Preview crashed',
+  'Die Seite wurde mehrmals beendet. Grund:': 'The page process stopped several times. Reason:',
+  'Vorschau neu aufbauen': 'Rebuild preview',
   'Der Prozess wurde unerwartet beendet.': 'The process exited unexpectedly.',
   'Neu starten': 'Restart',
   'Dev-Server startet … {0} s': 'Dev server starting … {0} s',

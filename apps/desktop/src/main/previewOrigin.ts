@@ -59,8 +59,19 @@ export function writePreviewOriginSetting(userDataDir: string, origin: string): 
   return value;
 }
 
-export function previewOriginStatus(): { origin: string; active: boolean } {
-  return { origin: ALIAS_HOST ? `https://${ALIAS_HOST}` : '', active: ENABLED };
+export function previewOriginStatus(): { origin: string; active: boolean; problem: string | null } {
+  return { origin: ALIAS_HOST ? `https://${ALIAS_HOST}` : '', active: ENABLED && PROXY_UP, problem: PROXY_PROBLEM };
+}
+
+/** The local HTTPS proxy behind the alias answers. Until then (or if it cannot listen) previews use plain localhost. */
+let PROXY_UP = false;
+let PROXY_PROBLEM: string | null = null;
+const problemListeners = new Set<(msg: string) => void>();
+
+/** Called once if the alias proxy could not start; previews then fall back to http://localhost. */
+export function onPreviewOriginProblem(cb: (msg: string) => void): void {
+  if (PROXY_PROBLEM) cb(PROXY_PROBLEM);
+  else problemListeners.add(cb);
 }
 
 function loadConfig(userDataDir: string): void {
@@ -134,7 +145,19 @@ export function mapAliasHost(app: App): void {
     up.on('error', end);
     socket.on('error', end);
   });
-  server.on('error', () => undefined);
+  server.on('listening', () => {
+    PROXY_UP = true;
+    PROXY_PROBLEM = null;
+  });
+  // Port taken or blocked (e.g. a Windows excluded port range): without the proxy every redirect to the
+  // alias would fail with an empty grey preview, so switch the alias off and load plain localhost.
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    PROXY_UP = false;
+    if (PROXY_PROBLEM) return;
+    PROXY_PROBLEM = `Vorschau-Adresse ${ALIAS_HOST} aus: lokaler Port ${PROXY_PORT} nicht nutzbar (${err.code ?? err.message})`;
+    for (const cb of problemListeners) cb(PROXY_PROBLEM);
+    problemListeners.clear();
+  });
   server.listen(PROXY_PORT, '127.0.0.1');
 }
 
@@ -178,7 +201,7 @@ export async function usesGoogleSignIn(projectPath: string): Promise<boolean> {
 export function redirectLiveToAlias(ses: Session): void {
   if (!ENABLED) return;
   ses.webRequest.onBeforeRequest({ urls: ['http://*/*'] }, (details, cb) => {
-    if (!livePort || details.resourceType !== 'mainFrame') return cb({});
+    if (!livePort || !PROXY_UP || details.resourceType !== 'mainFrame') return cb({});
     try {
       const u = new URL(details.url);
       if ((u.hostname !== 'localhost' && u.hostname !== '127.0.0.1') || Number(u.port || 80) !== livePort) return cb({});
@@ -195,13 +218,13 @@ export function aliasTargetPort(): number | null {
 }
 
 export function isAliasHost(hostname: string): boolean {
-  return ENABLED && hostname.toLowerCase() === ALIAS_HOST.toLowerCase();
+  return ENABLED && PROXY_UP && hostname.toLowerCase() === ALIAS_HOST.toLowerCase();
 }
 
 export function aliasUrl(port: number, basePath: string): string {
   target = port;
   const cleanBase = basePath.replace(/\/+$/, '');
-  if (!ENABLED) return `http://localhost:${port}${cleanBase}/`;
+  if (!ENABLED || !PROXY_UP) return `http://localhost:${port}${cleanBase}/`;
   return `https://${ALIAS_HOST}${cleanBase}/`;
 }
 

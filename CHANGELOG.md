@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.101] - 2026-12-21
+
+### Fixed
+- Previews no longer stay grey when the page process dies or hangs. The Workbench reloads the page, then rebuilds the preview from scratch. If that keeps failing, the panel shows the reason and a "Rebuild preview" button.
+- If the local HTTPS proxy for the registered preview address cannot start (port taken or blocked), previews fall back to plain localhost instead of failing to load.
+- Crashed or hung previews are written to the log and reported to the agent (`workbench_get_errors`).
+
 ## [0.1.100] - 2026-12-21
 
 ### Security
@@ -111,7 +118,8 @@ First public release.
 - Built-in MCP server, so agents can see and drive the previews.
 - Remote projects over SSH, mirrored on your PC.
 
-[Unreleased]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.100...HEAD
+[Unreleased]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.101...HEAD
+[0.1.101]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.100...v0.1.101
 [0.1.100]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.99...v0.1.100
 [0.1.99]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.98...v0.1.99
 [0.1.98]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.97...v0.1.98
