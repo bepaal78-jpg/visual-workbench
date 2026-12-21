@@ -64,14 +64,29 @@ export function tableMarkdown(rows: unknown): string {
   return [line(clean[0]!), `|${' --- |'.repeat(cols)}`, ...clean.slice(1).map(line)].join('\n');
 }
 
+/** Cuts `<name ...>...</name>` blocks (case-insensitive, plain string search). */
+function dropElements(input: string, names: string[]): string {
+  let s = input;
+  for (const name of names) {
+    for (;;) {
+      const lower = s.toLowerCase();
+      const start = lower.indexOf(`<${name}`);
+      if (start < 0) break;
+      const closeAt = lower.indexOf(`</${name}`, start);
+      const endTag = lower.indexOf('>', closeAt >= 0 ? closeAt : start);
+      s = s.slice(0, start) + (endTag < 0 ? '' : s.slice(endTag + 1));
+    }
+  }
+  return s;
+}
+
 /** SVG markup → data URL for an image card (scripts and event handlers removed). */
 export function svgDataUrl(svg: unknown): string | undefined {
   if (typeof svg !== 'string' || !/<svg[\s>]/i.test(svg)) return undefined;
   // Rendered only as an <img> data URL (browsers never run scripts there); this is defence in depth.
   // Dangerous elements are renamed, not cut out, so no "<script" can reassemble from the leftovers.
-  const safe = svg
-    .slice(0, 400_000)
-    .replace(/<(\/?)\s*(script|foreignObject|iframe|object|embed)/gi, '<$1x-blocked-$2')
+  const safe = dropElements(svg.slice(0, 400_000), ['script', 'foreignobject'])
+    .replace(/<(\/?)\s*(?:script|foreignObject|iframe|object|embed)/gi, '<$1x-blocked')
     .replace(/\bon([a-z]+\s*=)/gi, 'data-x-$1')
     .replace(/(javascript|vbscript|data)(\s*):/gi, '$1$2-blocked-');
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(safe)}`;
