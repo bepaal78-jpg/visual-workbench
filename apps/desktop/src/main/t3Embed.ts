@@ -184,6 +184,11 @@ export function threadIdFromT3Url(url: string, origin: string | null): string | 
   }
 }
 
+/** String literal safe to splice into injected script: no "<", ">", "&" or line separators survive raw. */
+function jsString(value: string): string {
+  return JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
 export class T3Embed {
   private state: T3EmbedState = {
     phase: 'connecting',
@@ -595,7 +600,7 @@ export class T3Embed {
       if (!settings || typeof settings !== 'object') return false;
       const key = 't3code:client-settings:v1';
       const seeded = await wc.executeJavaScript(
-        `(() => { try { const next = ${JSON.stringify(JSON.stringify(settings))}; if (localStorage.getItem(${JSON.stringify(key)}) === next) return false; localStorage.setItem(${JSON.stringify(key)}, next); return true; } catch { return false; } })()`,
+        `(() => { try { const next = ${jsString(JSON.stringify(settings))}; if (localStorage.getItem(${jsString(key)}) === next) return false; localStorage.setItem(${jsString(key)}, next); return true; } catch { return false; } })()`,
       );
       if (seeded === true && !wc.isDestroyed()) {
         wc.reload();

@@ -68,9 +68,15 @@ export class WorkbenchRpcError extends Error {
   }
 }
 
+function trimSlashes(url: string): string {
+  let end = url.length;
+  while (end > 0 && url[end - 1] === '/') end--;
+  return url.slice(0, end);
+}
+
 export function resolveRpcBaseUrl(env: NodeJS.ProcessEnv = process.env): string {
   const fromEnv = env['WORKBENCH_RPC_URL']?.trim();
-  if (fromEnv) return fromEnv.replace(/\/+$/, '');
+  if (fromEnv) return trimSlashes(fromEnv);
   const port = Number(env['WORKBENCH_RPC_PORT']?.trim());
   const usePort = Number.isInteger(port) && port > 0 && port < 65536 ? port : DEFAULT_WORKBENCH_RPC_PORT;
   return `http://127.0.0.1:${usePort}`;
@@ -94,7 +100,7 @@ export class WorkbenchRpcClient implements WorkbenchRpcApi {
   private readonly explicitToken: string | undefined;
 
   constructor(options: WorkbenchRpcClientOptions = {}) {
-    this.baseUrl = (options.baseUrl ?? resolveRpcBaseUrl()).replace(/\/+$/, '');
+    this.baseUrl = trimSlashes(options.baseUrl ?? resolveRpcBaseUrl());
     this.fetchImpl = options.fetch ?? ((input, init) => fetch(input, init));
     this.timeoutMs = options.timeoutMs ?? 15000;
     this.explicitToken = options.token;

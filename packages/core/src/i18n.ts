@@ -1078,8 +1078,9 @@ export function translateText(text: string, lang: UiLanguage = current): string 
   const hit = cache.get(text);
   if (hit !== undefined) return hit;
   let out = text;
-  const lead = text.match(/^\s*/)![0];
-  const trail = text.slice(lead.length).match(/\s*$/)![0];
+  const lead = text.slice(0, text.length - text.trimStart().length);
+  const afterLead = text.slice(lead.length);
+  const trail = afterLead.slice(afterLead.trimEnd().length);
   const core = text.slice(lead.length, text.length - trail.length);
   const exact = DE_EN[core];
   if (exact !== undefined) out = lead + exact + trail;

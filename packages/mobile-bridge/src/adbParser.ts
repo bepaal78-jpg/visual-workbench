@@ -81,10 +81,18 @@ export function parseBounds(bounds: string): { x: number; y: number; width: numb
 
 function parseAttributes(tag: string): Record<string, string> {
   const attrs: Record<string, string> = {};
-  const re = /([\w:.-]+)="([^"]*)"/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(tag)) !== null) {
-    attrs[m[1]!] = decodeXmlEntities(m[2]!);
+  // Linear scan (name="value"), no backtracking regex over long tags.
+  const nameChar = (c: string): boolean => /[\w:.-]/.test(c);
+  let from = 0;
+  for (;;) {
+    const eq = tag.indexOf('="', from);
+    if (eq < 0) break;
+    const close = tag.indexOf('"', eq + 2);
+    if (close < 0) break;
+    let start = eq;
+    while (start > 0 && nameChar(tag[start - 1]!)) start--;
+    if (start < eq) attrs[tag.slice(start, eq)] = decodeXmlEntities(tag.slice(eq + 2, close));
+    from = close + 1;
   }
   return attrs;
 }

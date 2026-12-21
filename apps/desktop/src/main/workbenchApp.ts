@@ -587,7 +587,9 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     const base = sshBaseArgs(env).map((a) => (a.startsWith('ServerAliveInterval=') ? 'ServerAliveInterval=5' : a));
     const target = base.pop()!;
     const args = ['-tt', '-o', 'ExitOnForwardFailure=yes', ...base, '-L', `${port}:localhost:${port}`, target];
-    const q = (a: string): string => (/[\s"]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a);
+    // Windows argv quoting: backslashes double only before a quote or the closing quote.
+    const q = (a: string): string =>
+      /[\s"]/.test(a) ? `"${a.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"` : a;
     // base64: no quoting issues on the way through cmd.exe → ssh → remote shell.
     const b64 = Buffer.from(script, 'utf8').toString('base64');
     return {

@@ -55,7 +55,7 @@ export function tableMarkdown(rows: unknown): string {
   const clean = rows
     .filter((r): r is unknown[] => Array.isArray(r))
     .slice(0, 60)
-    .map((r) => r.slice(0, 12).map((c) => String(c ?? '').replace(/\|/g, '\\|').replace(/[\r\n]+/g, ' ').trim()))
+    .map((r) => r.slice(0, 12).map((c) => String(c ?? '').replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/[\r\n]+/g, ' ').trim()))
     .filter((r) => r.length > 0);
   if (!clean.length) return '';
   const cols = Math.max(...clean.map((r) => r.length));
@@ -67,14 +67,14 @@ export function tableMarkdown(rows: unknown): string {
 /** SVG markup → data URL for an image card (scripts and event handlers removed). */
 export function svgDataUrl(svg: unknown): string | undefined {
   if (typeof svg !== 'string' || !/<svg[\s>]/i.test(svg)) return undefined;
-  const safe = svg
-    .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/<script\b[^>]*\/?>/gi, '')
-    .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
-    .replace(/[\s/]on\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, ' ')
-    .replace(/(href\s*=\s*["'])\s*(?:javascript|vbscript|data):[^"']*/gi, '$1#')
-    .replace(/(href\s*=\s*)(?:javascript|vbscript|data):[^\s>]*/gi, '$1"#"')
-    .slice(0, 400_000);
+  // Rendered only as an <img> data URL (browsers never run scripts there); this is defence in depth.
+  // Every pass repeats until nothing changes, so nested leftovers ("<scr<script>ipt>") cannot reassemble.
+  const safe = untilStable(svg.slice(0, 400_000), (t) =>
+    t
+      .replace(/<\/?(?:script|foreignObject|iframe|object|embed)\b[^>]*>/gi, '')
+      .replace(/\bon[a-z]+\s*=/gi, 'data-x=')
+      .replace(/(?:javascript|vbscript|data)\s*:/gi, 'blocked:'),
+  );
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(safe)}`;
 }
 
@@ -760,20 +760,33 @@ function stripMermaidComment(line: string): string {
   return line;
 }
 
+function untilStable(input: string, pass: (s: string) => string): string {
+  let prev = input;
+  for (let n = 0; n < 50; n++) {
+    const next = pass(prev);
+    if (next === prev) return next;
+    prev = next;
+  }
+  return prev;
+}
+
+/** Removes trailing characters from `chars` without a backtracking regex. */
+function trimEndChars(s: string, chars: string): string {
+  let end = s.length;
+  while (end > 0 && chars.includes(s[end - 1]!)) end--;
+  return s.slice(0, end);
+}
+
 function cleanLabel(raw: string): string {
   let t = raw.trim();
   if (t.startsWith('"') && t.endsWith('"') && t.length >= 2) t = t.slice(1, -1);
   if (t.startsWith('`') && t.endsWith('`') && t.length >= 2) t = t.slice(1, -1);
-  return t
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/?(b|strong)>/gi, '**')
-    .replace(/<[^>]+>/g, '')
-    .replace(/#quot;/g, '"')
-    .replace(/&quot;/g, '"')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .trim();
+  const plain = untilStable(t.replace(/<br\s*\/?>/gi, '\n').replace(/<\/?(b|strong)>/gi, '**'), (x) =>
+    x.replace(/<[^>]*>/g, ''),
+  );
+  // Labels are plain text; decode in one pass so "&amp;lt;" stays "&lt;".
+  const ENT: Record<string, string> = { '#quot;': '"', '&quot;': '"', '&amp;': '&', '&lt;': '<', '&gt;': '>' };
+  return plain.replace(/#quot;|&(?:quot|amp|lt|gt);/g, (m) => ENT[m]!).trim();
 }
 
 /** Parses the node at `s[i]` (id + optional shape). Returns null when there is no node. */
@@ -784,7 +797,7 @@ function parseNodeAt(s: string, i: number): { ref: string; text?: string; shape?
   // An id must not swallow the start of an arrow ("A--B", "A-.->B").
   const arrowIn = /(--|-\.|==)/.exec(ref);
   if (arrowIn) ref = ref.slice(0, arrowIn.index);
-  ref = ref.replace(/[-.]+$/, '');
+  ref = trimEndChars(ref, '-.');
   if (!ref) return null;
   let j = i + ref.length;
   // Class shorthand A:::cls
@@ -830,17 +843,40 @@ interface ParsedArrow {
   arrow: 'end' | 'both' | 'none';
 }
 
+const ARROW_TAIL = /(-{2,}>|={2,}>|\.-+>|-{3,}|={3,}|\.-+)(?!-)/y;
+
+/** "-- text -->" style arrow at the start of `rest`; a linear scan instead of a backtracking regex. */
+function parseInlineLabelArrow(rest: string): { back: boolean; head: string; label: string; tail: string; end: number } | null {
+  const back = rest.startsWith('<');
+  let p = back ? 1 : 0;
+  const head = rest.slice(p, p + 2);
+  if (head !== '--' && head !== '==' && head !== '-.') return null;
+  p += 2;
+  const ws = (k: number): boolean => k < rest.length && /\s/.test(rest[k]!);
+  if (!ws(p)) return null;
+  while (ws(p)) p++;
+  for (let e = p + 1; e < rest.length; e++) {
+    if (!ws(e)) continue;
+    let t = e;
+    while (ws(t)) t++;
+    ARROW_TAIL.lastIndex = t;
+    const m = ARROW_TAIL.exec(rest);
+    if (m) return { back, head, label: rest.slice(p, e), tail: m[1]!, end: t + m[0].length };
+    e = t - 1;
+  }
+  return null;
+}
+
 function parseArrowAt(s: string, i: number): ParsedArrow | null {
   const rest = s.slice(i);
   // Inline label: A -- text --> B, A -. text .-> B, A == text ==> B
-  const inline = /^(<)?(--|==|-\.)\s+(.+?)\s+(-{2,}>|={2,}>|\.-+>|-{3,}|={3,}|\.-+)(?!-)/.exec(rest);
+  const inline = parseInlineLabelArrow(rest);
   if (inline) {
-    const tail = inline[4]!;
     return {
-      end: i + inline[0].length,
-      label: cleanLabel(inline[3]!),
-      style: inline[2] === '-.' ? 'dashed' : 'solid',
-      arrow: tail.endsWith('>') ? (inline[1] ? 'both' : 'end') : 'none',
+      end: i + inline.end,
+      label: cleanLabel(inline.label),
+      style: inline.head === '-.' ? 'dashed' : 'solid',
+      arrow: inline.tail.endsWith('>') ? (inline.back ? 'both' : 'end') : 'none',
     };
   }
   const plain = /^(<)?(-{2,}|={2,}|-\.+-|~~~)(>|x|o)?/.exec(rest);
@@ -890,9 +926,8 @@ export function parseMermaidFlowchart(src: string): ParsedFlowchart {
       continue;
     }
     if (/^(classDef|class|style|linkStyle|click|direction|accTitle|accDescr|title)\b/.test(line)) continue;
-    const sub = /^subgraph\s+(.*)$/i.exec(line);
-    if (sub) {
-      const body = sub[1]!.trim();
+    if (/^subgraph\s/i.test(line)) {
+      const body = line.slice('subgraph'.length).trim();
       const withTitle = /^([\w-]+)\s*\[(.*)\]$/.exec(body);
       const title = withTitle ? cleanLabel(withTitle[2]!) : cleanLabel(body);
       const group = { title: title || 'Gruppe', refs: [] as string[] };

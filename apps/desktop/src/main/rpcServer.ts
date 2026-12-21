@@ -262,7 +262,7 @@ export class WorkbenchRpcServer {
       this.send(res, 200, result);
     } catch (err) {
       const status = err instanceof HttpError ? err.status : 500;
-      this.send(res, status, { error: (err as Error).message || String(err) }, status === 413);
+      this.send(res, status, { error: err instanceof Error && err.message ? err.message : 'Request failed' }, status === 413);
     }
   }
 

@@ -203,11 +203,31 @@ export function classifyLogLine(framework: FrameworkKind, line: string): LogSign
   return null;
 }
 
-// eslint-disable-next-line no-control-regex
-const ANSI_PATTERN = /[\u001b\u009b][[\]()#;?]*(?:(?:(?:[a-zA-Z\d]*(?:;[-a-zA-Z\d/#&.:=?%@~_]*)*)?\u0007)|(?:(?:\d{1,4}(?:;\d{0,4})*)?[\dA-PR-TZcf-ntqry=><~]))/g;
-
+/** Removes ANSI escape sequences (CSI, OSC, two-byte ESC) with a linear scan. */
 export function stripAnsi(text: string): string {
-  return text.replace(ANSI_PATTERN, '');
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    const c = text.charCodeAt(i);
+    if (c !== 0x1b && c !== 0x9b) {
+      out += text[i++];
+      continue;
+    }
+    const csi = c === 0x9b || text[i + 1] === '[';
+    const osc = c === 0x1b && text[i + 1] === ']';
+    i += c === 0x9b ? 1 : 2;
+    if (csi) {
+      // Parameter and intermediate bytes, then one final byte.
+      while (i < text.length && text.charCodeAt(i) >= 0x20 && text.charCodeAt(i) <= 0x3f) i++;
+      while (i < text.length && text.charCodeAt(i) >= 0x20 && text.charCodeAt(i) <= 0x2f) i++;
+      if (i < text.length) i++;
+    } else if (osc) {
+      // Until BEL or ST (ESC \).
+      while (i < text.length && text.charCodeAt(i) !== 0x07 && !(text.charCodeAt(i) === 0x1b && text[i + 1] === '\\')) i++;
+      i += text.charCodeAt(i) === 0x07 ? 1 : 2;
+    }
+  }
+  return out;
 }
 
 /**
@@ -217,10 +237,11 @@ export function stripAnsi(text: string): string {
 export function extractLocalUrl(line: string): string | null {
   const match = line.match(/\bhttps?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?::\d+)?(?:\/[^\s'"`)\]]*)?/i);
   if (!match) return null;
-  let url = match[0].replace(/[.,;]+$/, '');
+  let url = match[0];
+  while (/[.,;]$/.test(url)) url = url.slice(0, -1);
   url = url.replace('://0.0.0.0', '://localhost');
   // Ignore Flutter/Dart VM service and devtools endpoints – they are not the app.
-  if (/\/devtools\//i.test(url) || /=\/?$/.test(url) || /\/ws(?:#.*)?\/?$/i.test(url)) return null;
+  if (/\/devtools\//i.test(url) || /=\/?$/.test(url) || /\/ws\/?$/i.test(url.split('#')[0]!) || /\/ws#/i.test(url)) return null;
   if (/Dart VM Service|DevTools debugger|Debug service listening/i.test(line)) return null;
   return url;
 }
