@@ -1,6 +1,7 @@
 ; Windows installer for Visual Workbench (per user, no admin rights).
 ; Built by scripts/build-installer.mjs (needs NSIS / makensis).
-Target amd64-unicode
+; x86 setup stub: the official Windows NSIS ships no amd64 stub. The installed app itself is 64-bit.
+Target x86-unicode
 SetCompressor /SOLID lzma
 SetCompressorDictSize 64
 
