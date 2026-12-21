@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.100] - 2026-12-21
+
+### Security
+- All open CodeQL findings fixed.
+  - Log, URL, diagram, device and translation parsing now run in linear time, so crafted input can no longer stall the app.
+  - SVG drawings on the whiteboard drop script blocks, rename other unsafe elements and neutralise event handlers and script links.
+  - Whiteboard labels strip tags without regexes and decode entities once (no double unescaping).
+  - Values injected into the embedded chat page are fully escaped.
+  - The MCP/RPC server no longer returns raw error details.
+
+### Fixed
+- Windows: SSH arguments containing backslashes are quoted correctly.
+- Whiteboard tables keep backslashes in cells.
+- The build clears old compiled files first, so removed modules are not packaged.
+
 ## [0.1.99] - 2026-12-21
 
 ### Changed
@@ -96,7 +111,8 @@ First public release.
 - Built-in MCP server, so agents can see and drive the previews.
 - Remote projects over SSH, mirrored on your PC.
 
-[Unreleased]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.99...HEAD
+[Unreleased]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.100...HEAD
+[0.1.100]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.99...v0.1.100
 [0.1.99]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.98...v0.1.99
 [0.1.98]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.97...v0.1.98
 [0.1.97]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.96...v0.1.97
