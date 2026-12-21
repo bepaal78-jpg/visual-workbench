@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.103] - 2026-12-21
+
+### Added
+- "Build app & load onto my phone" in the phone menu: one click builds the Android app (Flutter or Gradle) on this PC, waits until your phone is connected (USB or wireless debugging), then installs and starts it. For projects on a server, the build runs in the local copy of the project, so the server does no build work. "No rebuild" installs the newest existing APK, fetched from the server if needed.
+- Agents can trigger the same thing with the MCP tool `workbench_install_on_phone` instead of running adb on the server.
+
 ## [0.1.102] - 2026-12-21
 
 ### Fixed
@@ -126,7 +132,8 @@ First public release.
 - Built-in MCP server, so agents can see and drive the previews.
 - Remote projects over SSH, mirrored on your PC.
 
-[Unreleased]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.102...HEAD
+[Unreleased]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.103...HEAD
+[0.1.103]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.102...v0.1.103
 [0.1.102]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.101...v0.1.102
 [0.1.101]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.100...v0.1.101
 [0.1.100]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.99...v0.1.100

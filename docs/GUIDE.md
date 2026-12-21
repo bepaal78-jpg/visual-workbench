@@ -147,7 +147,7 @@ The **Load onto real phone** button (on the phone preview) puts the project on a
 
 - **Pair by QR code** over Wi-Fi (Android 11 or newer, wireless debugging on). Paired phones reconnect by themselves next time. USB works too.
 - **Live preview in the phone's browser**: the phone opens your dev server through the ADB connection, with hot reload.
-- **Install & start the built app (APK)**: takes the newest APK from the project folder.
+- **Build app & load onto my phone**: builds the Android app (Flutter or Gradle) on this PC, waits until the phone is connected and installs and starts it. Server projects build in their local copy, so the server does no build work. **No rebuild** installs the newest existing APK instead. Agents can do the same with `workbench_install_on_phone`.
 
 iPhones cannot be connected this way: Apple allows no such access from Windows or Linux. For iPhone layouts use the iPhone presets in the phone preview (sizes, safe area, notch / Dynamic Island, keyboard).
 
