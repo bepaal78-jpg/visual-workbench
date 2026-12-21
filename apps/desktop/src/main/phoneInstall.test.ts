@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { PhoneInstaller, SCAN_PY, buildCommand, parseScan, pickApk, type ApkInfo, type BuildScan, type PhoneInstallDeps, type PhoneInstallStatus } from './phoneInstall.js';
+import { PhoneInstaller, SCAN_PY, buildCommand, changedApks, parseScan, pickApk, scanLocal, type ApkInfo, type BuildScan, type PhoneInstallDeps, type PhoneInstallStatus } from './phoneInstall.js';
 
 test('pickApk: newest app build, never test APKs, respects notBefore', () => {
   const apks: ApkInfo[] = [
@@ -61,12 +61,12 @@ test('SCAN_PY finds the Flutter app, its applicationId and APKs (skips node_modu
 });
 
 /** Fake world: a server project mirrored to the PC; the PC build writes a fresh APK; the phone shows up later. */
-function world(over: Partial<PhoneInstallDeps> & { phoneAfter?: number; buildFails?: boolean; buildWrites?: boolean; noMirror?: boolean } = {}) {
+function world(over: Partial<PhoneInstallDeps> & { phoneAfter?: number; buildFails?: boolean; buildWrites?: boolean; noMirror?: boolean; serverScript?: boolean; noRecipe?: boolean } = {}) {
   let clock = 1_000_000;
   const cache = mkdtempSync(path.join(os.tmpdir(), 'wb-phone-'));
   const calls: string[] = [];
   const statuses: PhoneInstallStatus[] = [];
-  const serverApks: ApkInfo[] = [{ path: '/srv/p/app/build/app/outputs/flutter-apk/app-release.apk', size: 5, mtime: 10 }];
+  let serverApks: ApkInfo[] = [{ path: '/srv/p/app/build/app/outputs/flutter-apk/app-release.apk', size: 5, mtime: 10 }];
   let pcApks: ApkInfo[] = [];
   let polls = 0;
   const deps: PhoneInstallDeps = {
@@ -74,7 +74,15 @@ function world(over: Partial<PhoneInstallDeps> & { phoneAfter?: number; buildFai
       key: 'env:/srv/p',
       scan: async (): Promise<BuildScan> => {
         calls.push('server-scan');
-        return { kind: 'flutter', dir: '/srv/p/app', appId: 'com.acme.demo', apks: serverApks };
+        if (over.noRecipe) return { kind: null, dir: null, script: null, appId: null, apks: serverApks };
+        if (over.serverScript) return { kind: 'npm', dir: '/srv/p', script: 'build:apk', appId: 'com.acme.memo', apks: serverApks };
+        return { kind: 'flutter', dir: '/srv/p/app', script: null, appId: 'com.acme.demo', apks: serverApks };
+      },
+      build: async (dir, cmd, onLine) => {
+        calls.push(`server-build ${dir} ${cmd}`);
+        onLine('==> aapt2 link');
+        // Hand-rolled script: intermediate + final APK; the server clock may be far behind the PC.
+        serverApks = [...serverApks, { path: '/srv/p/android/build/apk/unaligned.apk', size: 3, mtime: 5 }, { path: '/srv/p/data/downloads/Memo.apk', size: 9, mtime: 6 }];
       },
       fetch: async (apk, onBytes) => {
         calls.push(`fetch ${apk.path}`);
@@ -84,7 +92,12 @@ function world(over: Partial<PhoneInstallDeps> & { phoneAfter?: number; buildFai
     }),
     localMirror: () => (over.noMirror ? null : 'C:/mirror/p'),
     localProject: () => 'C:/mirror/p',
-    scanLocal: (root) => ({ kind: 'flutter', dir: `${root}/app`, appId: 'com.acme.demo', apks: pcApks }),
+    scanLocal: (root) =>
+      over.noRecipe
+        ? { kind: null, dir: null, script: null, appId: null, apks: pcApks }
+        : over.serverScript
+          ? { kind: 'npm', dir: root, script: 'build:apk', appId: 'com.acme.memo', apks: pcApks }
+          : { kind: 'flutter', dir: `${root}/app`, script: null, appId: 'com.acme.demo', apks: pcApks },
     buildLocal: async (dir, cmd, onLine) => {
       calls.push(`build ${dir} ${cmd}`);
       onLine("Running Gradle task 'assembleDebug'...");
@@ -282,5 +295,90 @@ test('without rebuild: a newer APK on the PC wins over the server one (no downlo
     assert.equal(w.calls.filter((c) => c.includes('app-debug.apk')).length, 2);
   } finally {
     w.done();
+  }
+});
+
+test('server project with its own build script (npm run build:apk): builds on the server, installs the new APK', async () => {
+  const w = world({ serverScript: true });
+  try {
+    const s = await w.installer.start();
+    assert.equal(s.ok, true, s.detail);
+    assert.match(s.detail, /Memo\.apk auf Pixel installiert und gestartet/);
+    assert.deepEqual(w.calls, ['server-scan', 'server-build /srv/p npm run build:apk', 'server-scan', 'fetch /srv/p/data/downloads/Memo.apk', 'install SER1 cache', 'launch SER1 com.acme.memo']);
+    assert.ok(w.statuses.some((x) => /auf dem Server \(npm run build:apk, niedrige Priorität\)/.test(x.detail)));
+  } finally {
+    w.done();
+  }
+});
+
+test('no build recipe but an APK exists: installs that APK instead of failing', async () => {
+  const w = world({ noRecipe: true });
+  try {
+    const s = await w.installer.start();
+    assert.equal(s.ok, true, s.detail);
+    assert.ok(w.calls.includes('fetch /srv/p/app/build/app/outputs/flutter-apk/app-release.apk'));
+  } finally {
+    w.done();
+  }
+});
+
+test('changedApks + pickApk: only APKs the build wrote, final over intermediate', () => {
+  const before: ApkInfo[] = [{ path: '/p/Memo.apk', size: 9, mtime: 50 }];
+  const after: ApkInfo[] = [
+    { path: '/p/Memo.apk', size: 9, mtime: 50 },
+    { path: '/p/android/build/apk/unaligned.apk', size: 8, mtime: 70 },
+    { path: '/p/android/build/apk/aligned.apk', size: 8, mtime: 71 },
+    { path: '/p/data/downloads/Memo.apk', size: 9, mtime: 60 },
+  ];
+  assert.equal(pickApk(changedApks(before, after))?.path, '/p/data/downloads/Memo.apk');
+  assert.equal(pickApk(changedApks(after, after)), null);
+});
+
+test('buildCommand for build scripts', () => {
+  assert.equal(buildCommand('npm', 'posix', 'build:apk'), 'npm run build:apk');
+  assert.equal(buildCommand('script', 'posix', 'android/build-apk.sh'), 'bash android/build-apk.sh');
+  assert.equal(parseScan('{"kind":"npm","script":"build:apk; rm -rf /"}').script, null);
+  assert.equal(parseScan('{"kind":"script","script":"../x.sh"}').script, null);
+});
+
+function scriptProject(): string {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'wb-scan-'));
+  mkdirSync(path.join(dir, 'android/build/apk'), { recursive: true });
+  mkdirSync(path.join(dir, 'data/downloads'), { recursive: true });
+  writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ scripts: { dev: 'node x.mjs', 'build:apk': 'bash android/build-apk.sh', test: 'node --test' } }));
+  writeFileSync(path.join(dir, 'android/build-apk.sh'), '#!/bin/bash\n');
+  writeFileSync(path.join(dir, 'android/AndroidManifest.xml'), '<?xml version="1.0"?>\n<manifest xmlns:android="x"\n    package="com.acme.memo"\n    android:versionCode="1">\n</manifest>\n');
+  writeFileSync(path.join(dir, 'android/build/apk/unaligned.apk'), 'APK');
+  writeFileSync(path.join(dir, 'data/downloads/Memo.apk'), 'APK');
+  return dir;
+}
+
+test('SCAN_PY + scanLocal detect a project with its own build script (package.json build:apk + android/build-apk.sh)', (t) => {
+  const dir = scriptProject();
+  try {
+    const local = scanLocal(dir, () => []);
+    assert.equal(local.kind, 'npm');
+    assert.equal(local.script, 'build:apk');
+    assert.equal(local.dir, dir);
+    assert.equal(local.appId, 'com.acme.memo');
+    if (spawnSync('python3', ['--version']).status !== 0) return t.skip('no python3');
+    const r = spawnSync('python3', ['-', dir], { input: SCAN_PY, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    const s = parseScan(r.stdout);
+    assert.equal(s.kind, 'npm');
+    assert.equal(s.script, 'build:apk');
+    assert.equal(s.appId, 'com.acme.memo');
+    assert.equal(s.apks.length, 2);
+    // Without package.json the shell script itself is the recipe.
+    rmSync(path.join(dir, 'package.json'));
+    const r2 = parseScan(spawnSync('python3', ['-', dir], { input: SCAN_PY, encoding: 'utf8' }).stdout);
+    assert.equal(r2.kind, 'script');
+    assert.equal(r2.script, 'android/build-apk.sh');
+    assert.equal(r2.dir, dir);
+    const l2 = scanLocal(dir, () => []);
+    assert.equal(l2.kind, 'script');
+    assert.equal(l2.script, 'android/build-apk.sh');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

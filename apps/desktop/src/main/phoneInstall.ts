@@ -18,12 +18,22 @@ export interface ApkInfo {
 }
 
 /** What the scan finds in a project: how to build it and which APKs already exist. */
+export type BuildKind = 'flutter' | 'gradle' | 'npm' | 'script';
+
 export interface BuildScan {
-  kind: 'flutter' | 'gradle' | null;
+  /** flutter/gradle build on this PC; npm/script are the project's own build recipe (package.json script or build shell script). */
+  kind: BuildKind | null;
   dir: string | null;
+  /** npm: script name ("build:apk"); script: path of the shell script relative to dir. */
+  script: string | null;
   appId: string | null;
   apks: ApkInfo[];
 }
+
+/** package.json script names that build an Android APK ("build:apk", "android:build", "apk", "assembleRelease"…). */
+export const APK_NPM_SCRIPT = /^(apk|(build|assemble|bundle|make|package)[:_-]?(apk|android)([:_-]\w+)?|(apk|android)[:_-]?(build|assemble|bundle|make|package)([:_-]\w+)?|assemble(debug|release))$/i;
+/** Build shell scripts: build-apk.sh, build_android.sh, apk-build.sh, android-build.sh, build.sh inside android/. */
+export const APK_SH_SCRIPT = /^((build|make)[-_]?(apk|android)|(apk|android)[-_]?(build|make))\.sh$/i;
 
 const SKIP = ['node_modules', '.git', '.dart_tool', '.gradle', '.idea', '.venv', 'venv', '__pycache__', 'intermediates', 'tmp', '.cxx'];
 
@@ -32,7 +42,17 @@ export const SCAN_PY = `
 import json, os, re, sys
 root = sys.argv[1]
 skip = set(${JSON.stringify(SKIP)})
-kind = None; bdir = None; app_id = None; apks = []
+kind = None; bdir = None; app_id = None; script = None; apks = []
+cands = []
+npm_re = re.compile(${JSON.stringify(APK_NPM_SCRIPT.source)}, re.I)
+sh_re = re.compile(${JSON.stringify(APK_SH_SCRIPT.source)}, re.I)
+def npm_script(d):
+    try:
+        sc = json.load(open(os.path.join(d, 'package.json'), encoding='utf-8')).get('scripts') or {}
+    except Exception: return None
+    names = [n for n, v in sc.items() if isinstance(v, str) and npm_re.match(n)]
+    names.sort(key=lambda n: (0 if 'apk' in n.lower() else 1, len(n)))
+    return names[0] if names else None
 def app_id_of(d):
     for f in ('app/build.gradle.kts', 'app/build.gradle', 'android/app/build.gradle.kts', 'android/app/build.gradle'):
         p = os.path.join(d, f)
@@ -41,14 +61,28 @@ def app_id_of(d):
             if m: return m.group(1)
         except OSError: pass
     return None
+def manifest_id(d):
+    for f in ('android/AndroidManifest.xml', 'android/app/src/main/AndroidManifest.xml', 'app/src/main/AndroidManifest.xml', 'AndroidManifest.xml', 'src/main/AndroidManifest.xml'):
+        try:
+            m = re.search(r'<manifest[^>]*?package\\s*=\\s*["\\']([\\w.]+)["\\']', open(os.path.join(d, f), encoding='utf-8', errors='replace').read())
+            if m: return m.group(1)
+        except OSError: pass
+    return None
 for cur, dirs, files in os.walk(root):
     depth = cur[len(root):].count(os.sep)
     dirs[:] = [d for d in dirs if d not in skip and not (depth >= 8)]
-    if kind is None and depth <= 3:
+    if depth <= 3 and os.path.basename(cur) != 'build':
         if 'pubspec.yaml' in files and os.path.isdir(os.path.join(cur, 'android')):
-            kind, bdir = 'flutter', cur
-        elif ('gradlew' in files or 'gradlew.bat' in files) and (os.path.isfile(os.path.join(cur, 'app', 'build.gradle')) or os.path.isfile(os.path.join(cur, 'app', 'build.gradle.kts'))):
-            kind, bdir = 'gradle', cur
+            cands.append((0, depth, cur, None))
+        if ('gradlew' in files or 'gradlew.bat' in files) and (os.path.isfile(os.path.join(cur, 'app', 'build.gradle')) or os.path.isfile(os.path.join(cur, 'app', 'build.gradle.kts'))):
+            cands.append((1, depth, cur, None))
+        if 'package.json' in files:
+            n = npm_script(cur)
+            if n: cands.append((2, depth, cur, n))
+        for f in files:
+            if sh_re.match(f) or (f == 'build.sh' and os.path.basename(cur) == 'android'):
+                top = cur if depth == 0 else os.path.dirname(cur) if depth == 1 else cur
+                cands.append((3, depth, top, os.path.relpath(os.path.join(cur, f), top).replace(os.sep, '/')))
     for f in files:
         if f.lower().endswith('.apk'):
             p = os.path.join(cur, f)
@@ -56,25 +90,49 @@ for cur, dirs, files in os.walk(root):
                 st = os.stat(p)
                 apks.append({'path': p, 'size': st.st_size, 'mtime': int(st.st_mtime * 1000)})
             except OSError: pass
-if bdir: app_id = app_id_of(bdir)
-print(json.dumps({'kind': kind, 'dir': bdir, 'appId': app_id, 'apks': apks}))
+if cands:
+    k, _, bdir, script = sorted(cands, key=lambda c: (c[0], c[1]))[0]
+    kind = ['flutter', 'gradle', 'npm', 'script'][k]
+    app_id = app_id_of(bdir) or manifest_id(bdir)
+print(json.dumps({'kind': kind, 'dir': bdir, 'script': script, 'appId': app_id, 'apks': apks}))
 `;
 
 /** Test / instrumentation APKs are never what "load my app" means. */
 const isTestApk = (p: string) => /androidTest|[-_]test[-_.]|test-/i.test(path.basename(p)) || /[\\/]androidTest[\\/]/i.test(p);
+/** Intermediate build products of hand-rolled build scripts (aapt2 → zipalign → apksigner). */
+const isIntermediateApk = (p: string) => /(^|[-_.])(unaligned|unsigned)([-_.]|$)|^aligned\.apk$/i.test(path.basename(p));
 
 /** Newest installable APK of a scan (flutter-apk output first when it is as new as anything else). */
 export function pickApk(apks: ApkInfo[], notBefore = 0): ApkInfo | null {
   const usable = apks.filter((a) => !isTestApk(a.path) && a.size > 0 && a.mtime >= notBefore);
-  usable.sort((a, b) => b.mtime - a.mtime || Number(/flutter-apk/.test(b.path)) - Number(/flutter-apk/.test(a.path)));
-  return usable[0] ?? null;
+  const final = usable.filter((a) => !isIntermediateApk(a.path));
+  const pool = final.length ? final : usable;
+  pool.sort((a, b) => b.mtime - a.mtime || Number(/flutter-apk/.test(b.path)) - Number(/flutter-apk/.test(a.path)));
+  return pool[0] ?? null;
 }
+
+/** APKs a build wrote: new paths or changed size/mtime against the scan before the build (clock-independent). */
+export function changedApks(before: ApkInfo[], after: ApkInfo[]): ApkInfo[] {
+  const old = new Map(before.map((a) => [a.path, a]));
+  return after.filter((a) => {
+    const o = old.get(a.path);
+    return !o || o.mtime !== a.mtime || o.size !== a.size;
+  });
+}
+
+const KINDS: BuildKind[] = ['flutter', 'gradle', 'npm', 'script'];
+export const kindLabel = (scan: Pick<BuildScan, 'kind' | 'script'>): string =>
+  scan.kind === 'flutter' ? 'Flutter' : scan.kind === 'gradle' ? 'Gradle' : scan.kind === 'npm' ? `npm run ${scan.script}` : `bash ${scan.script}`;
+
+/** Script names / relative paths that are safe to put into a shell command line. */
+const SAFE_SCRIPT = /^(?!.*\.\.)[\w.:/-]+$/;
 
 export function parseScan(out: string): BuildScan {
   const raw = JSON.parse(out.trim().split(/\r?\n/).pop() || '{}') as Partial<BuildScan>;
   return {
-    kind: raw.kind === 'flutter' || raw.kind === 'gradle' ? raw.kind : null,
+    kind: raw.kind && KINDS.includes(raw.kind) ? raw.kind : null,
     dir: typeof raw.dir === 'string' ? raw.dir : null,
+    script: typeof raw.script === 'string' && SAFE_SCRIPT.test(raw.script) ? raw.script : null,
     appId: typeof raw.appId === 'string' && /^[\w.]+$/.test(raw.appId) ? raw.appId : null,
     apks: Array.isArray(raw.apks) ? raw.apks.filter((a): a is ApkInfo => !!a && typeof a.path === 'string' && Number.isFinite(a.size) && Number.isFinite(a.mtime)) : [],
   };
@@ -84,52 +142,81 @@ export function parseScan(out: string): BuildScan {
  * Shell command that builds an installable APK. Debug builds: signed with the PC's debug key, so they
  * install without the release keystore (which stays on the server and is never mirrored).
  */
-export function buildCommand(kind: 'flutter' | 'gradle', platform: 'posix' | 'win32'): string {
+export function buildCommand(kind: BuildKind, platform: 'posix' | 'win32', script: string | null = null): string {
   if (kind === 'flutter') return 'flutter build apk --debug';
+  if (kind === 'npm') return `npm run ${script ?? 'build:apk'}`;
+  if (kind === 'script') return `bash ${script ?? 'build-apk.sh'}`;
   return platform === 'win32' ? 'gradlew.bat assembleDebug' : 'chmod +x gradlew 2>/dev/null; ./gradlew assembleDebug';
 }
 
-/** Local scan (same result shape as SCAN_PY). */
+/** Flutter/Gradle build anywhere; the project's own scripts usually expect the machine they were written on. */
+export const buildsOnPc = (kind: BuildKind | null): boolean => kind === 'flutter' || kind === 'gradle';
+
+function npmApkScript(dir: string): string | null {
+  try {
+    const scripts = (JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8')) as { scripts?: Record<string, unknown> }).scripts ?? {};
+    const names = Object.keys(scripts).filter((n) => typeof scripts[n] === 'string' && APK_NPM_SCRIPT.test(n));
+    names.sort((x, y) => Number(!/apk/i.test(x)) - Number(!/apk/i.test(y)) || x.length - y.length);
+    return names[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function readAppId(dir: string): string | null {
+  for (const f of ['app/build.gradle.kts', 'app/build.gradle', 'android/app/build.gradle.kts', 'android/app/build.gradle']) {
+    try {
+      const m = readFileSync(path.join(dir, f), 'utf8').match(/applicationId\s*=?\s*["']([\w.]+)["']/);
+      if (m) return m[1]!;
+    } catch {
+      /* next */
+    }
+  }
+  for (const f of ['android/AndroidManifest.xml', 'android/app/src/main/AndroidManifest.xml', 'app/src/main/AndroidManifest.xml', 'AndroidManifest.xml', 'src/main/AndroidManifest.xml']) {
+    try {
+      const m = readFileSync(path.join(dir, f), 'utf8').match(/<manifest[^>]*?package\s*=\s*["']([\w.]+)["']/);
+      if (m) return m[1]!;
+    } catch {
+      /* next */
+    }
+  }
+  return null;
+}
+
+/** Local scan (same result shape and priority as SCAN_PY). */
 export function scanLocal(root: string, findApks: (root: string) => { path: string; size: number; mtimeMs: number }[]): BuildScan {
-  let kind: BuildScan['kind'] = null;
-  let dir: string | null = null;
+  const cands: { rank: number; depth: number; dir: string; script: string | null }[] = [];
   const visit = (d: string, depth: number) => {
-    if (kind || depth > 3) return;
+    if (depth > 3) return;
     const has = (f: string) => existsSync(path.join(d, f));
-    if (has('pubspec.yaml') && has('android')) {
-      kind = 'flutter';
-      dir = d;
-      return;
-    }
-    if ((has('gradlew') || has('gradlew.bat')) && (has('app/build.gradle') || has('app/build.gradle.kts'))) {
-      kind = 'gradle';
-      dir = d;
-      return;
-    }
+    if (has('pubspec.yaml') && has('android')) cands.push({ rank: 0, depth, dir: d, script: null });
+    if ((has('gradlew') || has('gradlew.bat')) && (has('app/build.gradle') || has('app/build.gradle.kts'))) cands.push({ rank: 1, depth, dir: d, script: null });
+    const npm = has('package.json') ? npmApkScript(d) : null;
+    if (npm) cands.push({ rank: 2, depth, dir: d, script: npm });
     let entries: Dirent[] = [];
     try {
       entries = readdirSync(d, { withFileTypes: true });
     } catch {
       return;
     }
+    for (const e of entries) {
+      if (e.isFile() && (APK_SH_SCRIPT.test(e.name) || (e.name === 'build.sh' && path.basename(d) === 'android'))) {
+        const top = depth === 1 ? path.dirname(d) : d;
+        cands.push({ rank: 3, depth, dir: top, script: path.relative(top, path.join(d, e.name)).split(path.sep).join('/') });
+      }
+    }
     for (const e of entries) if (e.isDirectory() && !SKIP.includes(e.name) && !e.name.startsWith('.') && e.name !== 'build') visit(path.join(d, e.name), depth + 1);
   };
   visit(root, 0);
-  let appId: string | null = null;
-  if (dir) {
-    for (const f of ['app/build.gradle.kts', 'app/build.gradle', 'android/app/build.gradle.kts', 'android/app/build.gradle']) {
-      try {
-        const m = readFileSync(path.join(dir, f), 'utf8').match(/applicationId\s*=?\s*["']([\w.]+)["']/);
-        if (m) {
-          appId = m[1]!;
-          break;
-        }
-      } catch {
-        /* next */
-      }
-    }
-  }
-  return { kind, dir, appId, apks: findApks(root).map((a) => ({ path: a.path, size: a.size, mtime: Math.round(a.mtimeMs) })) };
+  cands.sort((x, y) => x.rank - y.rank || x.depth - y.depth);
+  const best = cands.find((c) => c.script === null || SAFE_SCRIPT.test(c.script)) ?? null;
+  return {
+    kind: best ? KINDS[best.rank]! : null,
+    dir: best?.dir ?? null,
+    script: best?.script ?? null,
+    appId: best ? readAppId(best.dir) : null,
+    apks: findApks(root).map((a) => ({ path: a.path, size: a.size, mtime: Math.round(a.mtimeMs) })),
+  };
 }
 
 export interface PhoneDevice {
@@ -139,7 +226,13 @@ export interface PhoneDevice {
 
 export interface PhoneInstallDeps {
   /** Remote project (files on the server) or null for a local project. */
-  remote(): { scan(): Promise<BuildScan>; fetch(apk: ApkInfo, onBytes: (n: number) => void): Promise<Buffer>; key: string } | null;
+  remote(): {
+    scan(): Promise<BuildScan>;
+    /** Runs the project's own build script on the server (low priority) – only for npm/script recipes. */
+    build(dir: string, cmd: string, onLine: (l: string) => void, signal: AbortSignal): Promise<void>;
+    fetch(apk: ApkInfo, onBytes: (n: number) => void): Promise<Buffer>;
+    key: string;
+  } | null;
   /** Local mirror folder of the server project (builds run there, on this PC). */
   localMirror(): string | null;
   localProject(): string | null;
@@ -232,42 +325,68 @@ export class PhoneInstaller {
     // Builds always run on this PC (for a server project: in its local mirror) – the server only stores files.
     const pcRoot = remote ? deps.localMirror() : deps.localProject();
     if (!remote && !pcRoot) throw new Error('Kein Projekt geöffnet.');
-    const startedAt = this.now();
     let apk: ApkInfo | null;
     let appId: string | null;
     let fromServer = false;
     if (opts.build !== false) {
-      if (!pcRoot) throw new Error('Das Projekt ist noch nicht auf diesen PC gespiegelt – kurz warten, dann nochmal drücken.');
-      const found = deps.scanLocal(pcRoot);
+      // Flutter/Gradle: build on this PC. The project's own build script (npm script / *.sh): run it where
+      // the project lives – a server project's script expects the server's SDK and paths (low priority there).
+      const pcScan = pcRoot ? deps.scanLocal(pcRoot) : null;
+      let found: BuildScan | null = pcScan;
+      let onServer = false;
+      if (!buildsOnPc(pcScan?.kind ?? null) && remote) {
+        const srv = await remote.scan();
+        this.check(signal);
+        if (srv.kind && !buildsOnPc(srv.kind)) {
+          found = srv;
+          onServer = true;
+        } else if (buildsOnPc(srv.kind)) {
+          throw new Error('Das Projekt ist noch nicht auf diesen PC gespiegelt – kurz warten, dann nochmal drücken.');
+        } else if (!found?.kind) {
+          found = srv;
+          onServer = true;
+        }
+      }
+      if (!found?.kind || !found.dir || (!buildsOnPc(found.kind) && !found.script)) {
+        // No build recipe: an APK that is already there is still "the app".
+        if (pcScan && pickApk(pcScan.apks)) return this.run({ ...opts, build: false }, signal);
+        if (remote && onServer && found && pickApk(found.apks)) return this.run({ ...opts, build: false }, signal);
+        throw new Error('Keine Android-App im Projekt gefunden (kein Flutter-/Gradle-Projekt, kein Build-Skript wie „npm run build:apk“ oder build-apk.sh und keine APK).');
+      }
       appId = found.appId;
-      if (!found.kind || !found.dir) throw new Error('Keine Android-App im Projekt gefunden (kein Flutter-Projekt mit android/ und kein Gradle-Projekt).');
-      const cmd = buildCommand(found.kind, deps.platform);
-      this.set({ step: 'build', detail: `Baue die App auf diesem PC (${found.kind === 'flutter' ? 'Flutter' : 'Gradle'}) – dauert 1–5 Minuten…` });
-      deps.log(`Handy: ${cmd} in ${found.dir}`);
+      const label = kindLabel(found);
+      const cmd = buildCommand(found.kind, onServer ? 'posix' : deps.platform, found.script);
+      this.set({ step: 'build', detail: onServer ? `Baue die App auf dem Server (${label}, niedrige Priorität)…` : `Baue die App auf diesem PC (${label}) – dauert 1–5 Minuten…` });
+      deps.log(`Handy: ${cmd} in ${found.dir}${onServer ? ' (Server)' : ''}`);
+      const before = found.apks;
       const tail: string[] = [];
       const onLine = (l: string) => {
         const line = l.trimEnd();
         if (!line) return;
         tail.push(line);
         if (tail.length > 40) tail.shift();
-        const m = line.match(/Running Gradle task '([^']+)'|(Built .+\.apk.*)|> Task (:\S+)/);
-        if (m) this.set({ detail: `Baue: ${m[1] ?? m[2] ?? m[3]}` });
+        const m = line.match(/Running Gradle task '([^']+)'|(Built .+\.apk.*)|> Task (:\S+)|^==> (.{1,80})|^>>> (.{1,80})/);
+        if (m) this.set({ detail: `Baue: ${m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5]}` });
       };
       try {
-        await deps.buildLocal(found.dir, cmd, onLine, signal);
+        if (onServer) await remote!.build(found.dir, cmd, onLine, signal);
+        else await deps.buildLocal(found.dir, cmd, onLine, signal);
       } catch (err) {
         this.check(signal);
         this.set({ log: tail.slice(-15) });
         const meaningful = tail.map((l) => l.replace(/[│┌┐└┘─]/g, '').trim()).filter(Boolean);
         const hint = (meaningful.filter((l) => /error|FAILURE|not found|No .* found|exception|^\[!\]/i.test(l)).slice(-3).join(' | ') || meaningful.slice(-2).join(' | ')).slice(0, 400);
-        const missing = /ENOENT|not recognized|nicht erkannt|command not found/i.test(`${hint} ${(err as Error).message}`);
+        const missing = !onServer && buildsOnPc(found.kind) && /ENOENT|not recognized|nicht erkannt|command not found/i.test(`${hint} ${(err as Error).message}`);
         throw new Error(missing ? `${found.kind === 'flutter' ? 'Flutter' : 'Java/Android SDK'} ist auf diesem PC nicht installiert – zum Bauen einmal installieren, oder „Ohne Neubau“ nutzen.` : `Build fehlgeschlagen: ${hint || (err as Error).message}`);
       }
       this.check(signal);
       this.set({ step: 'scan', detail: 'Build fertig – suche APK…' });
       // Only an APK written by this build counts (a stale one would hide a broken build).
-      apk = pickApk(deps.scanLocal(pcRoot).apks, startedAt - 5_000);
+      const after = onServer ? (await remote!.scan()).apks : deps.scanLocal(pcRoot!).apks;
+      this.check(signal);
+      apk = pickApk(changedApks(before, after));
       if (!apk) throw new Error('Build lief durch, aber es wurde keine neue APK gefunden.');
+      fromServer = onServer;
     } else {
       const pcScan = pcRoot ? deps.scanLocal(pcRoot) : null;
       const serverScan = remote ? await remote.scan() : null;

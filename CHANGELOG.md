@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.104] - 2026-12-21
+
+### Fixed
+- "Build app & load onto my phone" now recognises Android apps that use their own build recipe: a package.json script such as `build:apk` or a script like `android/build-apk.sh`. For a server project, that script runs on the server at low priority, because such scripts expect the server's SDK and paths. The new APK is then fetched and installed. The app id is also read from `AndroidManifest.xml`.
+- After a build, only the APKs that build actually wrote are used (compared by file, so clock differences between server and PC don't matter), and intermediate files such as `unaligned.apk` are skipped.
+- If a project has no build recipe but already contains an APK, that APK is installed instead of showing an error.
+
 ## [0.1.103] - 2026-12-21
 
 ### Added
@@ -133,6 +140,7 @@ First public release.
 - Remote projects over SSH, mirrored on your PC.
 
 [Unreleased]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.103...HEAD
+[0.1.104]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.103...v0.1.104
 [0.1.103]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.102...v0.1.103
 [0.1.102]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.101...v0.1.102
 [0.1.101]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.100...v0.1.101

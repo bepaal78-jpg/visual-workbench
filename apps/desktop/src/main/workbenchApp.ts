@@ -1815,6 +1815,8 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
       return {
         key: `${env.environmentId}:${root}`,
         scan: async () => phoneMod.parseScan(await runRemotePython(env, phoneMod.SCAN_PY, [root], 60_000)),
+        build: (dir, cmd, onLine, signal) =>
+          streamCommand(sshExecutable(), [...sshBaseArgs(env), `cd ${shQuote(dir)} && nice -n 19 bash -lc ${shQuote(cmd)}`], {}, onLine, signal, BUILD_TIMEOUT),
         fetch: (apk, onBytes) => fetchRemoteFile(env, shQuote(apk.path), apk.size, 15 * 60_000, onBytes),
       };
     },
