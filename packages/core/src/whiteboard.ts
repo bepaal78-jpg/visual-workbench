@@ -68,13 +68,12 @@ export function tableMarkdown(rows: unknown): string {
 export function svgDataUrl(svg: unknown): string | undefined {
   if (typeof svg !== 'string' || !/<svg[\s>]/i.test(svg)) return undefined;
   // Rendered only as an <img> data URL (browsers never run scripts there); this is defence in depth.
-  // Every pass repeats until nothing changes, so nested leftovers ("<scr<script>ipt>") cannot reassemble.
-  const safe = untilStable(svg.slice(0, 400_000), (t) =>
-    t
-      .replace(/<\/?(?:script|foreignObject|iframe|object|embed)\b[^>]*>/gi, '')
-      .replace(/\bon[a-z]+\s*=/gi, 'data-x=')
-      .replace(/(?:javascript|vbscript|data)\s*:/gi, 'blocked:'),
-  );
+  // Dangerous elements are renamed, not cut out, so no "<script" can reassemble from the leftovers.
+  const safe = svg
+    .slice(0, 400_000)
+    .replace(/<(\/?)\s*(script|foreignObject|iframe|object|embed)/gi, '<$1x-blocked-$2')
+    .replace(/\bon([a-z]+\s*=)/gi, 'data-x-$1')
+    .replace(/(javascript|vbscript|data)(\s*):/gi, '$1$2-blocked-');
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(safe)}`;
 }
 
@@ -770,6 +769,21 @@ function untilStable(input: string, pass: (s: string) => string): string {
   return prev;
 }
 
+/** Drops every "<...>" run (one pass; callers repeat until stable). */
+function stripTagsOnce(s: string): string {
+  let out = '';
+  let i = 0;
+  while (i < s.length) {
+    const close = s[i] === '<' ? s.indexOf('>', i + 1) : -1;
+    if (close >= 0) {
+      i = close + 1;
+      continue;
+    }
+    out += s[i++];
+  }
+  return out;
+}
+
 /** Removes trailing characters from `chars` without a backtracking regex. */
 function trimEndChars(s: string, chars: string): string {
   let end = s.length;
@@ -781,9 +795,7 @@ function cleanLabel(raw: string): string {
   let t = raw.trim();
   if (t.startsWith('"') && t.endsWith('"') && t.length >= 2) t = t.slice(1, -1);
   if (t.startsWith('`') && t.endsWith('`') && t.length >= 2) t = t.slice(1, -1);
-  const plain = untilStable(t.replace(/<br\s*\/?>/gi, '\n').replace(/<\/?(b|strong)>/gi, '**'), (x) =>
-    x.replace(/<[^>]*>/g, ''),
-  );
+  const plain = untilStable(t.replace(/<br\s*\/?>/gi, '\n').replace(/<\/?(b|strong)>/gi, '**'), stripTagsOnce);
   // Labels are plain text; decode in one pass so "&amp;lt;" stays "&lt;".
   const ENT: Record<string, string> = { '#quot;': '"', '&quot;': '"', '&amp;': '&', '&lt;': '<', '&gt;': '>' };
   return plain.replace(/#quot;|&(?:quot|amp|lt|gt);/g, (m) => ENT[m]!).trim();
