@@ -11,6 +11,7 @@
  */
 import type {
   AdbDeviceInfo,
+  BuildToolsStatus,
   PhoneInstallStatus,
   CaptureResult,
   ChatMessage,
@@ -35,7 +36,7 @@ import type {
 } from '@visual-workbench/core';
 import type { AiActivityView, ChatEvent, WhiteboardEvent, WhiteboardInfo, NativeDockBounds, NativeDockView, PerfSnapshot, T3EmbedState, T3SyncState, T3ThreadSummary } from '../../preload/api';
 
-export type { PhoneInstallStatus, T3EmbedState, T3SyncState, T3ThreadSummary };
+export type { BuildToolsStatus, PhoneInstallStatus, T3EmbedState, T3SyncState, T3ThreadSummary };
 import { createMockWorkbenchApi } from '../lib/mockWorkbench';
 
 export type AdbCommandAction =
@@ -243,8 +244,11 @@ export interface WorkbenchApi {
   onAiStepThumb?(cb: (thumb: { id: string; dataUrl: string }) => void): () => void;
   onPreviewFreeze?(cb: (ev: { surface: 'desktop' | 'mobile'; dataUrl: string | null }) => void): () => void;
   onPreviewRemount?(cb: (ev: { surface: 'desktop' | 'mobile' | null; reason: string }) => void): () => void;
-  phoneInstall?(input?: { build?: boolean; waitMs?: number; cancel?: boolean; status?: boolean }): Promise<PhoneInstallStatus>;
+  phoneInstall?(input?: { build?: boolean; waitMs?: number; cancel?: boolean; status?: boolean; installTools?: boolean }): Promise<PhoneInstallStatus>;
   onPhoneInstall?(cb: (s: PhoneInstallStatus) => void): () => void;
+  /** What is missing to build Android apps on this PC; 'install' gets everything. */
+  buildTools?(action?: 'status' | 'install' | 'cancel'): Promise<BuildToolsStatus>;
+  onBuildTools?(cb: (s: BuildToolsStatus) => void): () => void;
   /** Leistungs-Wächter. */
   getPerf?(): Promise<PerfSnapshot>;
   /** Native app docked into the desktop preview (Windows). */

@@ -56,6 +56,12 @@ describe('pickAppWindow', () => {
 });
 
 describe('processTree', () => {
+  it('a process older than its "parent" is a stranger (reused process number)', () => {
+    const started: Record<number, number> = { 100: 50, 101: 60, 700: 1, 701: 70 };
+    const entries = [{ pid: 101, parent: 100 }, { pid: 700, parent: 100 }, { pid: 701, parent: 700 }, { pid: 5, parent: 100 }];
+    assert.deepEqual([...processTree(100, entries, (p) => started[p] ?? 0)].sort(), [100, 101]);
+  });
+
   it('collects all descendants, ignores unrelated and self-parented entries', () => {
     const tree = processTree(100, [
       { pid: 101, parent: 100 },

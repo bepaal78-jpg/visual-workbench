@@ -3,6 +3,8 @@ import { Download, Globe, LoaderCircle, Package, QrCode, RefreshCw, SendToBack, 
 import { renderSVG } from 'uqr';
 import { useWorkbenchState } from '../state/WorkbenchContext';
 import type { AdbDeployResult, PhoneInstallStatus } from '../types/workbenchApi';
+import { useBuildTools } from '../hooks/useBuildTools';
+import { BuildToolsNote } from './BuildToolsCard';
 import { cn, displayUrl } from '../lib/format';
 import { Button, IconButton, StatusDot, TextInput } from './ui';
 
@@ -113,6 +115,8 @@ export function PhoneDeployButton({ previewUrl }: { previewUrl: string }) {
 
 function DeployPanel({ anchor, previewUrl, install, onClose }: { anchor: HTMLElement | null; previewUrl: string; install: PhoneInstallStatus | null; onClose: () => void }) {
   const { api, state, notify } = useWorkbenchState();
+  const tools = useBuildTools();
+  const needsTools = !!tools?.supported && tools.missing.length > 0;
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState<{ top: number; left: number }>({ top: 80, left: 80 });
   const [busy, setBusy] = useState<string | null>(null);
@@ -309,10 +313,15 @@ function DeployPanel({ anchor, previewUrl, install, onClose }: { anchor: HTMLEle
                 className="w-full justify-start"
                 icon={<Smartphone size={12} />}
                 data-phone-deploy="install-build"
-                onClick={() => void api.phoneInstall!({ build: true }).catch(() => undefined)}
+                onClick={() => void api.phoneInstall!({ build: true, installTools: needsTools }).catch(() => undefined)}
               >
-                App bauen & auf mein Handy laden
+                {needsTools ? 'Alles installieren & bauen' : 'App bauen & auf mein Handy laden'}
               </Button>
+              {needsTools && tools && (
+                <p className="mt-1 mb-1 text-[11px] leading-snug text-muted" data-phone-deploy="needs-tools">
+                  <span>{`Fehlt noch auf diesem PC: ${tools.tools.filter((t) => !t.ok).map((t) => t.label).join(', ')}.`}</span> <BuildToolsNote mb={tools.missingMb} />
+                </p>
+              )}
               <Button
                 size="sm"
                 variant="subtle"

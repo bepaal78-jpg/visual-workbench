@@ -16,6 +16,7 @@ import {
   extractLocalUrl,
   isIgnoredPath,
   isNativeChangeFile,
+  descendantsOf,
   parseNetstatOutput,
   stripAnsi,
   type ReloadEvent,
@@ -576,5 +577,20 @@ describe('DevServerManager reliability & speed', () => {
     });
     await waitFor(() => manager.getState().status === 'error', 8000, 'module error');
     assert.match(manager.getState().errorMessage ?? '', /Abhängigkeiten fehlen/);
+  });
+});
+
+describe('process tree', () => {
+  it('never counts strangers whose dead parent had the same number', () => {
+    const rows = [
+      { pid: 700, ppid: 400, created: 10 }, // csrss: its parent 400 is long gone …
+      { pid: 710, ppid: 700, created: 11 },
+      { pid: 400, ppid: 50, created: 5000 }, // … and our dev server got the number 400
+      { pid: 401, ppid: 400, created: 5001 },
+      { pid: 402, ppid: 401, created: 5002 },
+      { pid: 403, ppid: 402, created: 4000 },
+    ];
+    assert.deepEqual(descendantsOf(rows, 400).map((r) => r.pid), [402, 401]);
+    assert.deepEqual(descendantsOf(rows, 999), []);
   });
 });

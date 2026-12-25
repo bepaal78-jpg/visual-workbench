@@ -12,6 +12,7 @@ import { ChatPanel } from './components/ChatPanel';
 import { DesktopPreviewPanel } from './components/DesktopPreviewPanel';
 import { MobilePreviewPanel } from './components/MobilePreviewPanel';
 import { Button } from './components/ui';
+import { BuildToolsCard } from './components/BuildToolsCard';
 import { UpdateOverlay } from './components/UpdateOverlay';
 import { DetachButton } from './components/DetachButton';
 import { DETACHED_PANEL, PANEL_WINDOW_LABELS } from './state/windowPanels';
@@ -94,6 +95,7 @@ function AppShell() {
       </main>
       <Toasts />
       <UpdateOverlay />
+      <BuildToolsCard hold={guideOpen || settingsModal.open} />
       {paletteOpen && (
         <CommandPalette
           onClose={() => setPaletteOpen(false)}

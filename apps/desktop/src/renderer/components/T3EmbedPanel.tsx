@@ -4,7 +4,7 @@ import { LoaderCircle, RefreshCw } from 'lucide-react';
 import type { WebviewElement } from '../types/webview';
 import { useWorkbenchState } from '../state/WorkbenchContext';
 import { Button } from './ui';
-import { CHAT_GUARD_JS, ISLAND_CLOSED, ISLAND_CLOSING, ISLAND_ESC, ISLAND_HOST_JS, ISLAND_OPEN, ISLAND_PREWARM_MS, ISLAND_ROUTE, PREWARM_JS, navigateJs } from '../lib/t3Island';
+import { CHAT_GUARD_JS, ISLAND_CLOSED, ISLAND_CLOSING, ISLAND_ESC, ISLAND_HINT, ISLAND_HOST_JS, ISLAND_KEEP_MS, ISLAND_OPEN, ISLAND_ROUTE, PREWARM_JS, navigateJs } from '../lib/t3Island';
 
 /*
  * The REAL T3 Code UI as the left half of the Workbench window. The T3 desktop app's local server
@@ -36,12 +36,13 @@ export function T3EmbedPanel() {
   const [islandWanted, setIslandWanted] = useState(false);
   /** T3's modal is mounted in the island view (view becomes visible). */
   const [islandShown, setIslandShown] = useState(false);
+  /** Counts hints that the island is about to be used (restarts the idle timer). */
+  const [islandUse, setIslandUse] = useState(0);
   const islandReady = useRef(false);
   const islandSrcRef = useRef<string | null>(null);
   islandSrcRef.current = islandSrc;
   const pendingRoute = useRef<string | null>(null);
   const wantedRef = useRef(false);
-  const prewarmed = useRef(false);
 
   useEffect(() => {
     if (!startUrl && t3Embed?.phase === 'ready' && t3Embed.url) setStartUrl(t3Embed.url);
@@ -73,29 +74,27 @@ export function T3EmbedPanel() {
     if (!el) return;
     const onFocus = () => setFocused(true);
     const onBlur = () => setFocused(false);
-    let warmTimer: number | null = null;
     const guard = () => {
       try {
         void el.executeJavaScript(CHAT_GUARD_JS).catch(() => undefined);
       } catch {
         return; // not attached yet – dom-ready follows
       }
-      // Prewarm the island view once so the first settings/usage open is instant.
-      if (prewarmed.current || warmTimer) return;
-      warmTimer = window.setTimeout(() => {
-        warmTimer = null;
-        if (prewarmed.current || islandSrcRef.current) return;
-        prewarmed.current = true;
-        try {
-          setIslandSrc(new URL('/', el.getURL()).href);
-        } catch {
-          prewarmed.current = false;
-        }
-      }, ISLAND_PREWARM_MS);
+    };
+    // Not loaded up front: the view is a complete second T3 page (over 100 MB) that most sessions never need.
+    const warm = () => {
+      setIslandUse((n) => n + 1);
+      if (islandSrcRef.current) return;
+      try {
+        setIslandSrc(new URL('/', el.getURL()).href);
+      } catch {
+        /* not attached yet */
+      }
     };
     const onConsole = (e: Event) => {
       const msg = (e as ConsoleEvent).message ?? '';
       if (msg.startsWith(ISLAND_ROUTE)) openIsland(msg.slice(ISLAND_ROUTE.length));
+      else if (msg === ISLAND_HINT) warm();
       else if (msg === ISLAND_ESC && wantedRef.current) dismissRef.current();
     };
     el.addEventListener('focus', onFocus);
@@ -111,9 +110,18 @@ export function T3EmbedPanel() {
       el.removeEventListener('dom-ready', guard);
       el.removeEventListener('did-finish-load', guard);
       el.removeEventListener('console-message', onConsole);
-      if (warmTimer) window.clearTimeout(warmTimer);
     };
   }, [startUrl, openIsland]);
+
+  // Unused for a while: free the island view.
+  useEffect(() => {
+    if (!islandSrc || islandWanted || islandShown) return;
+    const id = window.setTimeout(() => {
+      islandReady.current = false;
+      setIslandSrc(null);
+    }, ISLAND_KEEP_MS);
+    return () => window.clearTimeout(id);
+  }, [islandSrc, islandWanted, islandShown, islandUse]);
 
   // Island view: show when T3's modal is there, hide the moment it closes.
   useEffect(() => {

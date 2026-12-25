@@ -17,7 +17,11 @@ export class PerfMonitor {
   private readonly stats = new Map<string, Stat>();
   private readonly startedAt = Date.now();
 
-  constructor(private readonly log: (...args: unknown[]) => void = () => undefined) {}
+  constructor(
+    private readonly log: (...args: unknown[]) => void = () => undefined,
+    /** Process id → what it shows ("chat", "desktop preview" …). */
+    private readonly roles: () => Map<number, string> = () => new Map(),
+  ) {}
 
   /** Records one duration in ms. */
   mark(name: string, ms: number): void {
@@ -44,10 +48,12 @@ export class PerfMonitor {
   snapshot(): { uptimeS: number; timings: Record<string, Stat>; processes: { type: string; cpuPercent: number; memMB: number }[]; totalCpuPercent: number; totalMemMB: number } {
     let processes: { type: string; cpuPercent: number; memMB: number }[] = [];
     try {
+      const roles = this.roles();
       processes = app.getAppMetrics().map((m) => ({
-        type: m.type === 'Tab' ? `Tab${m.name ? ` (${m.name})` : ''}` : m.type,
+        type: roles.get(m.pid) ?? (m.type === 'Tab' ? `Tab${m.name ? ` (${m.name})` : ''}` : m.type),
         cpuPercent: Math.round(m.cpu.percentCPUUsage * 10) / 10,
-        memMB: Math.round((m.memory.workingSetSize / 1024) * 10) / 10,
+        // Own memory only: the working set counts the shared Chromium code once per process.
+        memMB: Math.round(((m.memory.privateBytes ?? m.memory.workingSetSize) / 1024) * 10) / 10,
       }));
     } catch {
       /* not ready */

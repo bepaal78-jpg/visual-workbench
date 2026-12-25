@@ -221,7 +221,16 @@ def alive():
 if not os.path.isdir(ROOT):
     emit({"t": "nodir"}); sys.exit(0)
 def rel(p): return os.path.relpath(p, ROOT).replace(os.sep, '/')
-def skip_file(name): return name.endswith(('.keystore', '.jks', '.pem', '.p12'))
+# Keys never leave the server. A .pem is copied only if it holds nothing but public certificates (builds need those).
+def skip_file(p):
+    if p.endswith(('.keystore', '.jks', '.p12')): return True
+    if not p.endswith('.pem'): return False
+    try:
+        if os.stat(p).st_size > MAX: return True
+        with open(p, 'rb') as f: data = f.read()
+    except OSError:
+        return True
+    return b'-----BEGIN CERTIFICATE-----' not in data or b'PRIVATE KEY' in data
 def send(p):
     try:
         st = os.stat(p)
@@ -244,8 +253,8 @@ def walk(top):
 state = {}; seen = set(); sent = 0; count = 0; total = 0; todo = []
 for d, files in walk(ROOT):
     for name in files:
-        if skip_file(name): continue
         p = os.path.join(d, name); r = rel(p)
+        if skip_file(p): continue
         try: st = os.stat(p)
         except OSError: continue
         if not stat.S_ISREG(st.st_mode) or st.st_size > MAX: continue
@@ -298,8 +307,8 @@ if fd < 0:
         now = {}
         for d, files in walk(ROOT):
             for name in files:
-                if skip_file(name): continue
                 p = os.path.join(d, name)
+                if skip_file(p): continue
                 try: st = os.stat(p)
                 except OSError: continue
                 now[p] = (st.st_size, st.st_mtime_ns)
@@ -333,13 +342,13 @@ while True:
                 if not add(p): emit({"t": "resync"}); continue
                 for d, files in walk(p):
                     for f in files:
-                        if not skip_file(f): send(os.path.join(d, f))
+                        if not skip_file(os.path.join(d, f)): send(os.path.join(d, f))
             elif mask & (IN_DELETE | IN_MOVED_FROM):
                 emit({"t": "d", "p": rel(p)})
             continue
-        if skip_file(name): continue
-        if mask & (IN_CLOSE_WRITE | IN_MOVED_TO): send(p)
-        elif mask & (IN_DELETE | IN_MOVED_FROM): emit({"t": "d", "p": rel(p)})
+        if mask & (IN_CLOSE_WRITE | IN_MOVED_TO):
+            if not skip_file(p): send(p)
+        elif mask & (IN_DELETE | IN_MOVED_FROM) and not p.endswith(('.keystore', '.jks', '.p12')): emit({"t": "d", "p": rel(p)})
 `;
 }
 

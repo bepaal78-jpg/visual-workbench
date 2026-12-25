@@ -4,7 +4,7 @@
  */
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import type { IPC_CHANNELS as CoreIpcChannels } from '@visual-workbench/core' with { 'resolution-mode': 'import' };
-import type { ChatTermEvent, PhoneInstallStatus, ServerPickFolderRequest, SurfaceType } from '@visual-workbench/core' with { 'resolution-mode': 'import' };
+import type { BuildToolsStatus, ChatTermEvent, PhoneInstallStatus, ServerPickFolderRequest, SurfaceType } from '@visual-workbench/core' with { 'resolution-mode': 'import' };
 import type { AdbStreamEvent, AiActivityView, AppUpdateState, ChatEvent, DetachablePanel, NativeDockView, PreviewFreezeEvent, PreviewRemountEvent, T3EmbedState, T3SyncState, Unsubscribe, VersionView, WhiteboardEvent, WorkbenchApi } from './api.js';
 
 /**
@@ -54,6 +54,8 @@ const IPC: typeof CoreIpcChannels = {
   ADB_INSTALL_APK: 'workbench:adb:install-apk',
   PHONE_INSTALL: 'workbench:phone:install',
   PHONE_INSTALL_EVENT: 'workbench:phone:install-event',
+  BUILD_TOOLS: 'workbench:build-tools',
+  BUILD_TOOLS_EVENT: 'workbench:build-tools:event',
   ADB_CONNECT: 'workbench:adb:connect',
   ADB_STREAM_START: 'workbench:adb:stream-start',
   ADB_STREAM_STOP: 'workbench:adb:stream-stop',
@@ -162,6 +164,8 @@ const api: WorkbenchApi = {
   adbInstallApk: (input) => invoke(IPC.ADB_INSTALL_APK, input ?? {}),
   phoneInstall: (input) => invoke(IPC.PHONE_INSTALL, input ?? {}),
   onPhoneInstall: (cb) => subscribe<PhoneInstallStatus>(IPC.PHONE_INSTALL_EVENT, cb),
+  buildTools: (action) => invoke(IPC.BUILD_TOOLS, action ?? 'status'),
+  onBuildTools: (cb) => subscribe<BuildToolsStatus>(IPC.BUILD_TOOLS_EVENT, cb),
   adbConnect: (input) => invoke(IPC.ADB_CONNECT, input),
   startAdbStream: (serial) => invoke(IPC.ADB_STREAM_START, serial),
   stopAdbStream: () => invoke(IPC.ADB_STREAM_STOP),

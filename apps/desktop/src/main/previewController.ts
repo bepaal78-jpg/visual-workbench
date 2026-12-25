@@ -406,6 +406,11 @@ export class PreviewController {
     }
   }
 
+  /** Which preview a page belongs to (null = none). */
+  surfaceOf(wc: WebContents): SurfaceType | null {
+    return this.tracked.has(wc.id) ? this.roleOf(wc) : null;
+  }
+
   private async syncEmulationFor(wc: WebContents): Promise<void> {
     if (wc.isDestroyed()) return;
     const role = this.roleOf(wc);

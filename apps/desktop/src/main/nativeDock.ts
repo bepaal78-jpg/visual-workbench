@@ -119,8 +119,11 @@ export function pickAppWindow(cands: WindowCandidate[]): WindowCandidate | null 
   return best;
 }
 
-/** All pids below (and including) root, from a pid → parent pid list. */
-export function processTree(root: number, entries: { pid: number; parent: number }[]): Set<number> {
+/**
+ * All pids below (and including) root, from a pid → parent pid list. Windows reuses process numbers: a
+ * "child" that started before its parent belongs to an earlier process with that number (`startedAt`, 0 = unknown).
+ */
+export function processTree(root: number, entries: { pid: number; parent: number }[], startedAt?: (pid: number) => number): Set<number> {
   const children = new Map<number, number[]>();
   for (const e of entries) {
     if (e.pid === e.parent) continue;
@@ -134,6 +137,7 @@ export function processTree(root: number, entries: { pid: number; parent: number
     const p = stack.pop()!;
     for (const c of children.get(p) ?? []) {
       if (out.has(c)) continue;
+      if (startedAt && !(startedAt(c) >= startedAt(p) && startedAt(c) > 0)) continue;
       out.add(c);
       stack.push(c);
     }
@@ -146,6 +150,8 @@ export function processTree(root: number, entries: { pid: number; parent: number
 interface Win32 {
   listWindows(): WindowCandidate[];
   processes(): { pid: number; parent: number; exe: string }[];
+  /** Start time in ms (0 = unknown / not ours to ask). */
+  startedAt(pid: number): number;
   isWindow(hwnd: number): boolean;
   getStyle(hwnd: number): number;
   getExStyle(hwnd: number): number;
@@ -220,6 +226,8 @@ function loadWin32(log: (...a: unknown[]) => void): Win32 | null {
     const Process32FirstW = kernel32.func('bool __stdcall Process32FirstW(intptr_t snap, _Inout_ WbPROCESSENTRY32W *pe)');
     const Process32NextW = kernel32.func('bool __stdcall Process32NextW(intptr_t snap, _Inout_ WbPROCESSENTRY32W *pe)');
     const CloseHandle = kernel32.func('bool __stdcall CloseHandle(intptr_t h)');
+    const OpenProcess = kernel32.func('intptr_t __stdcall OpenProcess(uint32_t access, bool inherit, uint32_t pid)');
+    const GetProcessTimes = kernel32.func('bool __stdcall GetProcessTimes(intptr_t h, _Out_ uint64_t *created, _Out_ uint64_t *exited, _Out_ uint64_t *kernel, _Out_ uint64_t *user)');
     const peSize = koffi.sizeof(PROCESSENTRY32W);
     void RECT;
 
@@ -283,6 +291,16 @@ function loadWin32(log: (...a: unknown[]) => void): Win32 | null {
           CloseHandle(snap);
         }
         return list;
+      },
+      startedAt: (pid) => {
+        const h = n(OpenProcess(0x1000, false, pid)); // PROCESS_QUERY_LIMITED_INFORMATION
+        if (!h) return 0;
+        try {
+          const created = [0];
+          return GetProcessTimes(h, created, [0], [0], [0]) ? Math.floor(Number(created[0]) / 10_000) : 0;
+        } finally {
+          CloseHandle(h);
+        }
       },
       isWindow: (h) => Boolean(IsWindow(h)),
       getStyle: (h) => n(GetWindowLongPtrW(h, GWL_STYLE)) >>> 0,
@@ -443,7 +461,7 @@ export class NativeDock {
     if (!w || !root) return null;
     try {
       const procs = w.processes();
-      const tree = processTree(root, procs);
+      const tree = processTree(root, procs, (pid) => w.startedAt(pid));
       tree.delete(process.pid);
       const exeOf = new Map(procs.map((p) => [p.pid, p.exe]));
       const cands = w.listWindows().filter((c) => tree.has(c.pid));

@@ -1,3 +1,5 @@
+import { useBuildTools } from '../../hooks/useBuildTools';
+import { BuildToolsPanel } from '../BuildToolsCard';
 import { useEffect, useId, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import {
   AlertTriangle,
@@ -543,6 +545,7 @@ function SignInOriginRow() {
 }
 
 export function PreviewAndDevicesSection() {
+  const tools = useBuildTools();
   const {
     api,
     state,
@@ -741,6 +744,16 @@ export function PreviewAndDevicesSection() {
           ))}
         </SettingsGroup>
       </SettingsSection>
+
+      {tools && (
+        <SettingsSection title="Apps fürs Handy bauen">
+          <SettingsGroup>
+            <SettingsRow title="Bau-Werkzeuge" description="Java, Android SDK und was dein Projekt sonst zum Bauen braucht. Liegt in einem eigenen Ordner der Workbench und ändert nichts am System.">
+              <BuildToolsPanel status={tools} />
+            </SettingsRow>
+          </SettingsGroup>
+        </SettingsSection>
+      )}
 
       <SettingsSection title="Eigene Geräte-Presets">
         <SettingsGroup>

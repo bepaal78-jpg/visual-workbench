@@ -45,6 +45,9 @@ export const IPC_CHANNELS = {
   ADB_INSTALL_APK: 'workbench:adb:install-apk',
   PHONE_INSTALL: 'workbench:phone:install',
   PHONE_INSTALL_EVENT: 'workbench:phone:install-event',
+  /** Java, Android SDK … for building apps on this PC. */
+  BUILD_TOOLS: 'workbench:build-tools',
+  BUILD_TOOLS_EVENT: 'workbench:build-tools:event',
   /** Phone: WLAN debugging (adb pair + adb connect). */
   ADB_CONNECT: 'workbench:adb:connect',
   ADB_STREAM_START: 'workbench:adb:stream-start',

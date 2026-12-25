@@ -147,7 +147,15 @@ The **Load onto real phone** button (on the phone preview) puts the project on a
 
 - **Pair by QR code** over Wi-Fi (Android 11 or newer, wireless debugging on). Paired phones reconnect by themselves next time. USB works too.
 - **Live preview in the phone's browser**: the phone opens your dev server through the ADB connection, with hot reload.
-- **Build app & load onto my phone**: builds the Android app (Flutter or Gradle) on this PC, waits until the phone is connected and installs and starts it. Server projects build in their local copy, so the server does no build work. Projects with their own build script (a package.json script like `build:apk`, or `build-apk.sh`) run that script where the project lives, on the server at low priority for server projects. **No rebuild** installs the newest existing APK instead. Agents can do the same with `workbench_install_on_phone`.
+- **Build app & load onto my phone**: builds the Android app (Tauri 2, Flutter or Gradle) on this PC, waits until the phone is connected and installs and starts it. Server projects build in their local copy, so the server does no build work. Projects with their own build script (a package.json script like `build:apk`, or `build-apk.sh`) run that script where the project lives, on the server at low priority for server projects. **No rebuild** installs the newest existing APK instead. Agents can do the same with `workbench_install_on_phone`.
+
+**Build tools.** Building needs Java, the Android SDK and, depending on the project, the NDK, Rust, Node.js or Flutter. On Windows the Workbench installs what is missing with one click (**Install everything**, offered on the first start, in this panel and under *Settings → Preview & devices*). Tools that are already on the PC are used as they are; the rest goes into `%LOCALAPPDATA%\VWB` without admin rights, and deleting that folder removes it again. Tauri apps may ask once to switch on Windows' developer mode.
+
+If the Android build needs something special, add an `android` block to `.workbench.json`: `env` sets variables and `prepare` runs commands before a Tauri build.
+
+```json
+{ "android": { "env": { "MY_FLAVOR": "dev" }, "prepare": ["node scripts/fetch-models.mjs"] } }
+```
 
 iPhones cannot be connected this way: Apple allows no such access from Windows or Linux. For iPhone layouts use the iPhone presets in the phone preview (sizes, safe area, notch / Dynamic Island, keyboard).
 

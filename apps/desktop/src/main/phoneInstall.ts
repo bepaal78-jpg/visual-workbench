@@ -19,10 +19,10 @@ export interface ApkInfo {
 }
 
 /** What the scan finds in a project: how to build it and which APKs already exist. */
-export type BuildKind = 'flutter' | 'gradle' | 'npm' | 'script';
+export type BuildKind = 'tauri' | 'flutter' | 'gradle' | 'npm' | 'script';
 
 export interface BuildScan {
-  /** flutter/gradle build on this PC; npm/script are the project's own build recipe (package.json script or build shell script). */
+  /** tauri/flutter/gradle build on this PC; npm/script are the project's own build recipe (package.json script or build shell script). */
   kind: BuildKind | null;
   dir: string | null;
   /** npm: script name ("build:apk"); script: path of the shell script relative to dir. */
@@ -55,7 +55,7 @@ def npm_script(d):
     names.sort(key=lambda n: (0 if 'apk' in n.lower() else 1, len(n)))
     return names[0] if names else None
 def app_id_of(d):
-    for f in ('app/build.gradle.kts', 'app/build.gradle', 'android/app/build.gradle.kts', 'android/app/build.gradle'):
+    for f in ('app/build.gradle.kts', 'app/build.gradle', 'android/app/build.gradle.kts', 'android/app/build.gradle', 'src-tauri/gen/android/app/build.gradle.kts'):
         p = os.path.join(d, f)
         try:
             m = re.search(r'applicationId\\s*=?\\s*["\\']([\\w.]+)["\\']', open(p, encoding='utf-8', errors='replace').read())
@@ -71,19 +71,21 @@ def manifest_id(d):
     return None
 for cur, dirs, files in os.walk(root):
     depth = cur[len(root):].count(os.sep)
-    dirs[:] = [d for d in dirs if d not in skip and not (depth >= 8)]
+    dirs[:] = [d for d in dirs if d not in skip and not (depth >= 10)]
     if depth <= 3 and os.path.basename(cur) != 'build':
-        if 'pubspec.yaml' in files and os.path.isdir(os.path.join(cur, 'android')):
+        if os.path.isfile(os.path.join(cur, 'src-tauri', 'tauri.conf.json')) and os.path.isfile(os.path.join(cur, 'src-tauri', 'gen', 'android', 'app', 'build.gradle.kts')):
             cands.append((0, depth, cur, None))
-        if ('gradlew' in files or 'gradlew.bat' in files) and (os.path.isfile(os.path.join(cur, 'app', 'build.gradle')) or os.path.isfile(os.path.join(cur, 'app', 'build.gradle.kts'))):
+        if 'pubspec.yaml' in files and os.path.isdir(os.path.join(cur, 'android')):
             cands.append((1, depth, cur, None))
+        if ('gradlew' in files or 'gradlew.bat' in files) and (os.path.isfile(os.path.join(cur, 'app', 'build.gradle')) or os.path.isfile(os.path.join(cur, 'app', 'build.gradle.kts'))):
+            cands.append((2, depth, cur, None))
         if 'package.json' in files:
             n = npm_script(cur)
-            if n: cands.append((2, depth, cur, n))
+            if n: cands.append((3, depth, cur, n))
         for f in files:
             if sh_re.match(f) or (f == 'build.sh' and os.path.basename(cur) == 'android'):
                 top = cur if depth == 0 else os.path.dirname(cur) if depth == 1 else cur
-                cands.append((3, depth, top, os.path.relpath(os.path.join(cur, f), top).replace(os.sep, '/')))
+                cands.append((4, depth, top, os.path.relpath(os.path.join(cur, f), top).replace(os.sep, '/')))
     for f in files:
         if f.lower().endswith('.apk'):
             p = os.path.join(cur, f)
@@ -93,7 +95,7 @@ for cur, dirs, files in os.walk(root):
             except OSError: pass
 if cands:
     k, _, bdir, script = sorted(cands, key=lambda c: (c[0], c[1]))[0]
-    kind = ['flutter', 'gradle', 'npm', 'script'][k]
+    kind = ['tauri', 'flutter', 'gradle', 'npm', 'script'][k]
     app_id = app_id_of(bdir) or manifest_id(bdir)
 print(json.dumps({'kind': kind, 'dir': bdir, 'script': script, 'appId': app_id, 'apks': apks}))
 `;
@@ -121,9 +123,9 @@ export function changedApks(before: ApkInfo[], after: ApkInfo[]): ApkInfo[] {
   });
 }
 
-const KINDS: BuildKind[] = ['flutter', 'gradle', 'npm', 'script'];
+const KINDS: BuildKind[] = ['tauri', 'flutter', 'gradle', 'npm', 'script'];
 export const kindLabel = (scan: Pick<BuildScan, 'kind' | 'script'>): string =>
-  scan.kind === 'flutter' ? 'Flutter' : scan.kind === 'gradle' ? 'Gradle' : scan.kind === 'npm' ? `npm run ${scan.script}` : `bash ${scan.script}`;
+  scan.kind === 'tauri' ? 'Tauri' : scan.kind === 'flutter' ? 'Flutter' : scan.kind === 'gradle' ? 'Gradle' : scan.kind === 'npm' ? `npm run ${scan.script}` : `bash ${scan.script}`;
 
 /** Script names / relative paths that are safe to put into a shell command line. */
 const SAFE_SCRIPT = /^(?!.*\.\.)[\w.:/-]+$/;
@@ -144,14 +146,16 @@ export function parseScan(out: string): BuildScan {
  * install without the release keystore (which stays on the server and is never mirrored).
  */
 export function buildCommand(kind: BuildKind, platform: 'posix' | 'win32', script: string | null = null): string {
+  // arm64 only: every phone of the last years, and Rust is compiled once instead of four times.
+  if (kind === 'tauri') return 'node node_modules/@tauri-apps/cli/tauri.js android build --debug --apk --target aarch64';
   if (kind === 'flutter') return 'flutter build apk --debug';
   if (kind === 'npm') return `npm run ${script ?? 'build:apk'}`;
   if (kind === 'script') return `bash ${script ?? 'build-apk.sh'}`;
   return platform === 'win32' ? 'gradlew.bat assembleDebug' : 'chmod +x gradlew 2>/dev/null; ./gradlew assembleDebug';
 }
 
-/** Flutter/Gradle build anywhere; the project's own scripts usually expect the machine they were written on. */
-export const buildsOnPc = (kind: BuildKind | null): boolean => kind === 'flutter' || kind === 'gradle';
+/** Tauri/Flutter/Gradle build anywhere; the project's own scripts usually expect the machine they were written on. */
+export const buildsOnPc = (kind: BuildKind | null): boolean => kind === 'tauri' || kind === 'flutter' || kind === 'gradle';
 
 function npmApkScript(dir: string): string | null {
   try {
@@ -165,7 +169,7 @@ function npmApkScript(dir: string): string | null {
 }
 
 function readAppId(dir: string): string | null {
-  for (const f of ['app/build.gradle.kts', 'app/build.gradle', 'android/app/build.gradle.kts', 'android/app/build.gradle']) {
+  for (const f of ['app/build.gradle.kts', 'app/build.gradle', 'android/app/build.gradle.kts', 'android/app/build.gradle', 'src-tauri/gen/android/app/build.gradle.kts']) {
     try {
       const m = readFileSync(path.join(dir, f), 'utf8').match(/applicationId\s*=?\s*["']([\w.]+)["']/);
       if (m) return m[1]!;
@@ -190,10 +194,11 @@ export function scanLocal(root: string, findApks: (root: string) => { path: stri
   const visit = (d: string, depth: number) => {
     if (depth > 3) return;
     const has = (f: string) => existsSync(path.join(d, f));
-    if (has('pubspec.yaml') && has('android')) cands.push({ rank: 0, depth, dir: d, script: null });
-    if ((has('gradlew') || has('gradlew.bat')) && (has('app/build.gradle') || has('app/build.gradle.kts'))) cands.push({ rank: 1, depth, dir: d, script: null });
+    if (has('src-tauri/tauri.conf.json') && has('src-tauri/gen/android/app/build.gradle.kts')) cands.push({ rank: 0, depth, dir: d, script: null });
+    if (has('pubspec.yaml') && has('android')) cands.push({ rank: 1, depth, dir: d, script: null });
+    if ((has('gradlew') || has('gradlew.bat')) && (has('app/build.gradle') || has('app/build.gradle.kts'))) cands.push({ rank: 2, depth, dir: d, script: null });
     const npm = has('package.json') ? npmApkScript(d) : null;
-    if (npm) cands.push({ rank: 2, depth, dir: d, script: npm });
+    if (npm) cands.push({ rank: 3, depth, dir: d, script: npm });
     let entries: Dirent[] = [];
     try {
       entries = readdirSync(d, { withFileTypes: true });
@@ -203,7 +208,7 @@ export function scanLocal(root: string, findApks: (root: string) => { path: stri
     for (const e of entries) {
       if (e.isFile() && (APK_SH_SCRIPT.test(e.name) || (e.name === 'build.sh' && path.basename(d) === 'android'))) {
         const top = depth === 1 ? path.dirname(d) : d;
-        cands.push({ rank: 3, depth, dir: top, script: path.relative(top, path.join(d, e.name)).split(path.sep).join('/') });
+        cands.push({ rank: 4, depth, dir: top, script: path.relative(top, path.join(d, e.name)).split(path.sep).join('/') });
       }
     }
     for (const e of entries) if (e.isDirectory() && !SKIP.includes(e.name) && !e.name.startsWith('.') && e.name !== 'build') visit(path.join(d, e.name), depth + 1);
@@ -238,7 +243,15 @@ export interface PhoneInstallDeps {
   localMirror(): string | null;
   localProject(): string | null;
   scanLocal(root: string): BuildScan;
-  buildLocal(dir: string, cmd: string, onLine: (l: string) => void, signal: AbortSignal): Promise<void>;
+  buildLocal(dir: string, cmd: string, onLine: (l: string) => void, signal: AbortSignal, scan: BuildScan): Promise<void>;
+  /** Copy of a mirrored project, node packages … – resolves with the folder to build in. */
+  prepareLocal?(scan: BuildScan, detail: (d: string) => void, onLine: (l: string) => void, signal: AbortSignal): Promise<string>;
+  /** Java, Android SDK … on this PC. */
+  tools?: {
+    /** Names of what is missing to build this app. */
+    missing(scan: BuildScan): string[];
+    install(scan: BuildScan, detail: (d: string) => void, signal: AbortSignal): Promise<void>;
+  };
   cacheDir: string;
   pickDevice(): Promise<PhoneDevice | null>;
   /** Kick a reconnect of a saved WLAN phone (best effort). */
@@ -255,7 +268,27 @@ export interface PhoneInstallDeps {
   sleep?: (ms: number) => Promise<void>;
 }
 
+/** The lines of a build log that say why it failed. Gradle hides the reason below "FAILURE: Build failed with an exception." */
+export function buildFailureHint(tail: string[]): string {
+  const lines = tail.map((l) => l.replace(/[│┌┐└┘─]/g, '').trim()).filter(Boolean);
+  const at = lines.findIndex((l) => /^\* What went wrong:/.test(l));
+  // Tauri's Gradle step retries as npm.exe/.cmd/.bat and then reports only that the last name does not exist.
+  const inner = lines.slice(0, at < 0 ? undefined : at).reverse().find((l) => /^failed to build Android app: /.test(l) || /^error(\[\w+\])?: (?!could not compile)/.test(l));
+  if (inner && lines.some((l) => /starting process 'command 'npm/.test(l))) return inner.slice(0, 400);
+  if (at >= 0) {
+    const why = lines.slice(at + 1).findIndex((l) => /^\* /.test(l));
+    const reason = lines.slice(at + 1, why < 0 ? undefined : at + 1 + why).slice(0, 4);
+    if (reason.length) return reason.join(' | ').slice(0, 400);
+  }
+  return (lines.filter((l) => /error|FAILURE|not found|No .* found|exception|^\[!\]/i.test(l)).slice(-3).join(' | ') || lines.slice(-2).join(' | ')).slice(0, 400);
+}
+
 class Cancelled extends Error {}
+class NeedsTools extends Error {
+  constructor(readonly tools: string[]) {
+    super(`Zum Bauen fehlt auf diesem PC noch: ${tools.join(', ')}. Ein Klick auf „Alles installieren & bauen“ richtet es ein.`);
+  }
+}
 
 const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)} MB`;
 
@@ -282,7 +315,7 @@ export class PhoneInstaller {
         if (err instanceof Cancelled || signal.aborted) return this.set({ running: false, step: 'cancelled', ok: false, detail: 'Abgebrochen.', finishedAt: this.now() });
         const detail = (err as Error).message || String(err);
         this.deps.log(`Handy-Installation fehlgeschlagen: ${detail}`);
-        return this.set({ running: false, step: 'error', ok: false, detail, finishedAt: this.now() });
+        return this.set({ running: false, step: 'error', ok: false, detail, finishedAt: this.now(), ...(err instanceof NeedsTools ? { needsTools: err.tools } : {}) });
       })
       .finally(() => {
         this.job = null;
@@ -357,28 +390,42 @@ export class PhoneInstaller {
         throw new Error('Keine Android-App im Projekt gefunden (kein Flutter-/Gradle-Projekt, kein Build-Skript wie „npm run build:apk“ oder build-apk.sh und keine APK).');
       }
       appId = found.appId;
+      if (!onServer && deps.tools && buildsOnPc(found.kind)) {
+        const missing = deps.tools.missing(found);
+        if (missing.length) {
+          if (!opts.installTools) throw new NeedsTools(missing);
+          this.set({ step: 'tools', detail: 'Installiere, was zum Bauen fehlt…' });
+          await deps.tools.install(found, (detail) => this.set({ detail }), signal);
+          this.check(signal);
+        }
+      }
       const label = kindLabel(found);
       const cmd = buildCommand(found.kind, onServer ? 'posix' : deps.platform, found.script);
-      this.set({ step: 'build', detail: onServer ? `Baue die App auf dem Server (${label}, niedrige Priorität)…` : `Baue die App auf diesem PC (${label}) – dauert 1–5 Minuten…` });
+      this.set({ step: 'build', detail: onServer ? `Baue die App auf dem Server (${label}, niedrige Priorität)…` : `Baue die App auf diesem PC (${label}) – dauert ${found.kind === 'tauri' ? 'beim ersten Mal 10–20 Minuten, danach viel kürzer' : '1–5 Minuten'}…` });
       deps.log(`Handy: ${cmd} in ${found.dir}${onServer ? ' (Server)' : ''}`);
       const before = found.apks;
       const tail: string[] = [];
+      let crates = 0;
       const onLine = (l: string) => {
-        const line = l.trimEnd();
+        const line = l.replace(/\x1b\[[\d;]*m/g, '').trimEnd();
         if (!line) return;
         tail.push(line);
         if (tail.length > 40) tail.shift();
+        if (/^\s*Compiling \S+ v/.test(line)) return void (++crates % 5 === 0 && this.set({ detail: `Baue: Rust, Paket ${crates} (einzelne dauern Minuten)…` }));
         const m = line.match(/Running Gradle task '([^']+)'|(Built .+\.apk.*)|> Task (:\S+)|^==> (.{1,80})|^>>> (.{1,80})/);
         if (m) this.set({ detail: `Baue: ${m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5]}` });
       };
       try {
         if (onServer) await remote!.build(found.dir, cmd, onLine, signal);
-        else await deps.buildLocal(found.dir, cmd, onLine, signal);
+        else {
+          const dir = (await deps.prepareLocal?.(found, (detail) => this.set({ detail }), onLine, signal)) ?? found.dir;
+          this.check(signal);
+          await deps.buildLocal(dir, cmd, onLine, signal, found);
+        }
       } catch (err) {
         this.check(signal);
         this.set({ log: tail.slice(-15) });
-        const meaningful = tail.map((l) => l.replace(/[│┌┐└┘─]/g, '').trim()).filter(Boolean);
-        const hint = (meaningful.filter((l) => /error|FAILURE|not found|No .* found|exception|^\[!\]/i.test(l)).slice(-3).join(' | ') || meaningful.slice(-2).join(' | ')).slice(0, 400);
+        const hint = buildFailureHint(tail);
         const missing = !onServer && buildsOnPc(found.kind) && /ENOENT|not recognized|nicht erkannt|command not found/i.test(`${hint} ${(err as Error).message}`);
         throw new Error(missing ? `${found.kind === 'flutter' ? 'Flutter' : 'Java/Android SDK'} ist auf diesem PC nicht installiert – zum Bauen einmal installieren, oder „Ohne Neubau“ nutzen.` : `Build fehlgeschlagen: ${hint || (err as Error).message}`);
       }

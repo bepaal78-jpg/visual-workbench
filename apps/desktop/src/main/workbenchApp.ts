@@ -52,7 +52,7 @@ function markBootOk(): void {
 
 /** Everything the Workbench does after Electron is up (index.ts only boots). */
 export async function runWorkbench(e: typeof import('electron')): Promise<void> {
-  const { app, BrowserWindow, dialog, ipcMain, nativeImage, shell, session: electronSession } = e;
+  const { app, BrowserWindow, webContents, dialog, ipcMain, nativeImage, shell, session: electronSession } = e;
   app.setName('Visual Workbench');
   // Installs from before the rename keep their settings, projects and updates in the old folder.
   const legacyUserData = path.join(app.getPath('appData'), 'T3 Visual Workbench');
@@ -112,6 +112,8 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     { RemoteActivityWatcher },
     serverReg,
     phoneMod,
+    buildToolsMod,
+    tauriMod,
   ] = await Promise.all([
       import('@visual-workbench/core'),
       import('@visual-workbench/adapters'),
@@ -141,6 +143,8 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
       import('./remoteActivity.js'),
       import('./serverRegistry.js'),
       import('./phoneInstall.js'),
+      import('./buildTools.js'),
+      import('./tauriBuild.js'),
     ]);
   const { IPC_CHANNELS, DEFAULT_WORKBENCH_RPC_PORT } = core;
 
@@ -216,7 +220,17 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
   } catch (err) {
     log('crash reporter unavailable:', (err as Error).message);
   }
-  const perf = new PerfMonitor(log);
+  const perf = new PerfMonitor(log, () => {
+    const roles = new Map<number, string>();
+    for (const wc of webContents.getAllWebContents()) {
+      if (wc.isDestroyed()) continue;
+      const url = wc.getURL();
+      const what = isWorkbenchHost(wc) ? 'Workbench window' : t3embed.isEmbedGuest(wc) ? 'chat' : preview.surfaceOf(wc) ? `${preview.surfaceOf(wc)} preview` : url.slice(0, 60);
+      const pid = wc.getOSProcessId();
+      roles.set(pid, roles.has(pid) ? `${roles.get(pid)} + ${what}` : what);
+    }
+    return roles;
+  });
   /** Every long-running part registers here: one bounded shutdown, one last-resort kill, one status list. */
   const supervisor = new Supervisor(log);
   const bootStartedAt = Date.now();
@@ -245,6 +259,18 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
   const isWorkbenchHost = (wc: Electron.WebContents): boolean => workbenchWindows().some((w) => w.webContents.id === wc.id);
   const store = new StateStore(app.getPath('userData'));
   const catalog = new ProjectCatalog(app.getPath('userData'));
+  const buildTools = new buildToolsMod.BuildTools({
+    onStatus: (s) => {
+      for (const w of workbenchWindows()) w.webContents.send(IPC_CHANNELS.BUILD_TOOLS_EVENT, s);
+    },
+    log: (msg) => log(msg),
+  });
+  /** Everything here looks at ANDROID_HOME: point it to our own SDK when the PC has none. */
+  const useOwnSdk = (): void => {
+    const own = buildTools.ownSdk;
+    if (own && !process.env['ANDROID_HOME'] && !process.env['ANDROID_SDK_ROOT']) process.env['ANDROID_HOME'] = own;
+  };
+  useOwnSdk();
   const adb = new AdbCli();
   // `wb-serve …` = the built-in live server (wbServe.js), run on Electron's own Node runtime so it
   // works on every PC without an extra Node/npm install.
@@ -1771,10 +1797,10 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
 
   /* ---- "Auf mein Handy laden": build (server/PC) → APK → wait for phone → install + start ---- */
   /** Runs a command, line by line, until exit 0; the abort signal kills it. */
-  const streamCommand = (cmd: string, args: string[], opts: { cwd?: string; shell?: boolean }, onLine: (l: string) => void, signal: AbortSignal, timeoutMs: number): Promise<void> =>
+  const streamCommand = (cmd: string, args: string[], opts: { cwd?: string; shell?: boolean; env?: NodeJS.ProcessEnv }, onLine: (l: string) => void, signal: AbortSignal, timeoutMs: number): Promise<void> =>
     new Promise((resolve, reject) => {
       // Own process group on macOS/Linux, so that stopping also reaches what the shell started.
-      const child = spawn(cmd, args, { cwd: opts.cwd, shell: opts.shell ?? false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(cmd, args, { cwd: opts.cwd, shell: opts.shell ?? false, ...(opts.env ? { env: opts.env } : {}), windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
       let buf = '';
       let timedOut = false;
       const feed = (d: string) => {
@@ -1810,6 +1836,35 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
       });
     });
   const BUILD_TIMEOUT = 30 * 60_000;
+  const needsOf = (scan: { kind: string | null; dir: string | null }) => {
+    const kind = scan.kind === 'tauri' || scan.kind === 'flutter' || scan.kind === 'gradle' ? scan.kind : null;
+    return buildToolsMod.readNeeds(kind, kind ? scan.dir : null);
+  };
+  const installTools = async (needs?: ReturnType<typeof needsOf>) => {
+    const s = await buildTools.install(needs);
+    useOwnSdk();
+    adb.refreshBinary();
+    return s;
+  };
+  const mirrorDir = (): string | null => {
+    const local = mirror && mirrorEnv ? mirrorPathFor(mirrorBase, mirrorEnv, mirror.remoteRoot) : null;
+    return local && existsSync(local) ? local : null;
+  };
+  /** Tauri: a mirrored project is built in a copy, a local one in place. */
+  const tauriBuildDir = (dir: string): string => {
+    const m = mirrorDir();
+    return m && (dir === m || dir.startsWith(m + path.sep)) ? tauriMod.copyDirFor(buildTools.dir, dir) : dir;
+  };
+  const scanLocalApp = (root: string) => {
+    const scan = phoneMod.scanLocal(root, (r) => adbDeploy.findApks(r, 8, 50));
+    // Tauri's output lies deeper than the search goes, and maybe in the copy.
+    if (scan.kind === 'tauri' && scan.dir) {
+      for (const a of adbDeploy.findApks(path.join(tauriBuildDir(scan.dir), tauriMod.TAURI_APK_DIR), 3, 20)) {
+        if (!scan.apks.some((x) => x.path === a.path)) scan.apks.push({ path: a.path, size: a.size, mtime: Math.round(a.mtimeMs) });
+      }
+    }
+    return scan;
+  };
   const phone = new phoneMod.PhoneInstaller({
     remote: () => {
       const env = mirrorEnv;
@@ -1823,13 +1878,36 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
         fetch: (apk, onBytes) => fetchRemoteFile(env, shQuote(apk.path), apk.size, 15 * 60_000, onBytes),
       };
     },
-    localMirror: () => {
-      const local = mirror && mirrorEnv ? mirrorPathFor(mirrorBase, mirrorEnv, mirror.remoteRoot) : null;
-      return local && existsSync(local) ? local : null;
-    },
+    localMirror: mirrorDir,
     localProject: () => store.getConfig().projectPath ?? null,
-    scanLocal: (root) => phoneMod.scanLocal(root, (r) => adbDeploy.findApks(r, 8, 50)),
-    buildLocal: (dir, cmd, onLine, signal) => streamCommand(cmd, [], { cwd: dir, shell: true }, onLine, signal, BUILD_TIMEOUT),
+    scanLocal: scanLocalApp,
+    prepareLocal: async (scan, detail, onLine, signal) => {
+      const src = scan.dir!;
+      if (scan.kind !== 'tauri') return src;
+      const dir = tauriBuildDir(src);
+      await tauriMod.prepareTauri(src, dir, detail, (cmd, env) => streamCommand(cmd, [], { cwd: dir, shell: true, env: tauriMod.withBin(dir, { ...buildTools.buildEnv(needsOf(scan)), ...env }) }, onLine, signal, BUILD_TIMEOUT), signal);
+      return dir;
+    },
+    buildLocal: (dir, cmd, onLine, signal, scan) =>
+      streamCommand(cmd, [], { cwd: dir, shell: true, env: scan.kind === 'tauri' ? tauriMod.withBin(dir, { ...buildTools.buildEnv(needsOf(scan)), CI: 'true', ...tauriMod.readAndroidOptions(dir).env }) : buildTools.buildEnv(needsOf(scan)) }, onLine, signal, scan.kind === 'tauri' ? 90 * 60_000 : BUILD_TIMEOUT),
+    tools: {
+      missing: (scan) => buildTools.missingFor(needsOf(scan)),
+      install: async (scan, detail, signal) => {
+        const show = setInterval(() => {
+          const s = buildTools.getStatus();
+          if (s.detail) detail(s.detail);
+        }, 400);
+        const stop = () => buildTools.cancel();
+        signal.addEventListener('abort', stop);
+        try {
+          const s = await installTools(needsOf(scan));
+          if (s.error) throw new Error(s.error);
+        } finally {
+          clearInterval(show);
+          signal.removeEventListener('abort', stop);
+        }
+      },
+    },
     cacheDir: path.join(app.getPath('userData'), 'phone-apks'),
     pickDevice: () => deploySerial(),
     reconnect: async () => {
@@ -1849,7 +1927,7 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     platform: process.platform === 'win32' ? 'win32' : 'posix',
   });
   supervisor.register({ name: 'phone-install', stop: () => void phone.cancel() });
-  const phoneInstall = async (input?: { build?: boolean; waitMs?: number; cancel?: boolean; status?: boolean }) => {
+  const phoneInstall = async (input?: { build?: boolean; waitMs?: number; cancel?: boolean; status?: boolean; installTools?: boolean }) => {
     if (input?.cancel) {
       phone.cancel();
       return phone.getStatus();
@@ -1858,10 +1936,30 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     const waitMs = Number(input?.waitMs);
     return phone.start({
       build: input?.build !== false,
+      installTools: input?.installTools === true,
       ...(Number.isFinite(waitMs) && waitMs >= 0 ? { waitMs: Math.min(waitMs, 60 * 60_000) } : {}),
     });
   };
-  handle(IPC_CHANNELS.PHONE_INSTALL, (input?: { build?: boolean; waitMs?: number; cancel?: boolean; status?: boolean }) => phoneInstall(input));
+  handle(IPC_CHANNELS.PHONE_INSTALL, (input?: { build?: boolean; waitMs?: number; cancel?: boolean; status?: boolean; installTools?: boolean }) => phoneInstall(input));
+  /** For the open project: its needs; without an app: the basics. */
+  const currentNeeds = () => {
+    const root = mirrorDir() ?? store.getConfig().projectPath ?? null;
+    const scan = root && existsSync(root) ? phoneMod.scanLocal(root, () => []) : null;
+    return needsOf(scan ?? { kind: null, dir: null });
+  };
+  handle(IPC_CHANNELS.BUILD_TOOLS, (action?: 'status' | 'install' | 'cancel') => {
+    if (action === 'cancel') {
+      buildTools.cancel();
+      return buildTools.getStatus();
+    }
+    if (buildTools.getStatus().running) return buildTools.getStatus();
+    if (action === 'install') {
+      void installTools(currentNeeds());
+      return buildTools.getStatus();
+    }
+    return buildTools.check(currentNeeds());
+  });
+  supervisor.register({ name: 'build-tools', stop: () => buildTools.cancel() });
 
   // ------------------------------------------- live ADB screen stream (scrcpy)
   let adbStream: InstanceType<typeof adbStreamMod.AdbScreenStream> | null = null;

@@ -172,7 +172,7 @@ export interface EnsureDevResult {
 }
 
 /** "Auf mein Handy laden": build → fetch APK → wait for phone → install + start. */
-export type PhoneInstallStep = 'idle' | 'scan' | 'build' | 'download' | 'wait' | 'install' | 'done' | 'error' | 'cancelled';
+export type PhoneInstallStep = 'idle' | 'scan' | 'tools' | 'build' | 'download' | 'wait' | 'install' | 'done' | 'error' | 'cancelled';
 
 export interface PhoneInstallStatus {
   running: boolean;
@@ -185,11 +185,39 @@ export interface PhoneInstallStatus {
   device?: string;
   /** Last build output lines (only after a failed build). */
   log?: string[];
+  /** Not built because these are missing on the PC (the user can install them with one click). */
+  needsTools?: string[];
+}
+
+export type BuildToolId = 'devmode' | 'jdk' | 'sdk' | 'ndk' | 'node' | 'rust' | 'openssl' | 'git' | 'flutter';
+
+export interface BuildToolInfo {
+  id: BuildToolId;
+  label: string;
+  /** Approximate download size. */
+  mb: number;
+  ok: boolean;
+}
+
+/** What is needed to build Android apps on this PC and how far the one-click installation is. */
+export interface BuildToolsStatus {
+  /** The Workbench can install the tools here (Windows x64). */
+  supported: boolean;
+  running: boolean;
+  tools: BuildToolInfo[];
+  missing: BuildToolId[];
+  missingMb: number;
+  detail?: string;
+  /** 0–1 of the current download. */
+  progress?: number;
+  error?: string;
 }
 
 export interface PhoneInstallOptions {
   /** Build a fresh APK first (default true). false = install the newest existing APK. */
   build?: boolean;
+  /** Install missing build tools first (only after the user clicked: it accepts the Android licences). */
+  installTools?: boolean;
   /** How long to wait for a connected phone (default 10 min). */
   waitMs?: number;
 }

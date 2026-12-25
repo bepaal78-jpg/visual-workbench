@@ -5,8 +5,9 @@ export const ISLAND_CLOSING = '__wb_island_closing__';
 export const ISLAND_CLOSED = '__wb_island_closed__';
 export const ISLAND_ROUTE = '__wb_island_route__';
 export const ISLAND_ESC = '__wb_island_esc__';
-/** Delay after the chat loaded before the island view is prewarmed. */
-export const ISLAND_PREWARM_MS = 8_000;
+export const ISLAND_HINT = '__wb_island_hint__';
+/** A closed island view is kept this long (reopening is instant), then its memory (a whole second T3 page) is freed. */
+export const ISLAND_KEEP_MS = 3 * 60_000;
 
 /** Chat view: route modals stay invisible; report them and go back to where the chat was. */
 export const CHAT_GUARD_JS = `(() => {
@@ -53,6 +54,18 @@ export const CHAT_GUARD_JS = `(() => {
   };
   new MutationObserver(() => { if (!raf) { raf = 1; queueMicrotask(check); } })
     .observe(document.documentElement, { childList: true, subtree: true });
+  // Pointer or keyboard focus on "Settings"/"Usage": the click follows in a moment – load the island view now.
+  let hinted = 0;
+  const hint = (e) => {
+    const el = e.target instanceof Element ? e.target.closest('a,button,[role=menuitem]') : null;
+    if (!el || Date.now() - hinted < 5000) return;
+    const name = (el.getAttribute('aria-label') || el.getAttribute('title') || el.textContent || '').trim();
+    if (!/^\\/(settings|usage)/.test(el.getAttribute('href') || '') && !(name.length < 40 && /settings|einstellungen|usage|nutzung|verbrauch/i.test(name))) return;
+    hinted = Date.now();
+    console.log('${ISLAND_HINT}');
+  };
+  addEventListener('pointerover', hint, { capture: true, passive: true });
+  addEventListener('focusin', hint, true);
   // Esc while the chat still has focus closes an open island too.
   addEventListener('keydown', (e) => { if (e.key === 'Escape') console.log('${ISLAND_ESC}'); }, true);
   check();

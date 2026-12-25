@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { PhoneInstaller, SCAN_PY, buildCommand, changedApks, parseScan, pickApk, scanLocal, type ApkInfo, type BuildScan, type PhoneInstallDeps, type PhoneInstallStatus } from './phoneInstall.js';
+import { buildFailureHint, PhoneInstaller, SCAN_PY, buildCommand, changedApks, parseScan, pickApk, scanLocal, type ApkInfo, type BuildScan, type PhoneInstallDeps, type PhoneInstallStatus } from './phoneInstall.js';
 
 test('pickApk: newest app build, never test APKs, respects notBefore', () => {
   const apks: ApkInfo[] = [
@@ -419,4 +419,62 @@ test('the phone refuses the app: one attempt, clear reason; a dropped connection
     refused.done();
     dropped.done();
   }
+});
+
+test('a Tauri app is built with the Tauri CLI, not as the Gradle project inside it (PC and server scan)', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'wb-tauri-'));
+  try {
+    mkdirSync(path.join(dir, 'src-tauri/gen/android/app'), { recursive: true });
+    writeFileSync(path.join(dir, 'src-tauri/tauri.conf.json'), '{}');
+    writeFileSync(path.join(dir, 'src-tauri/gen/android/gradlew'), '');
+    writeFileSync(path.join(dir, 'src-tauri/gen/android/app/build.gradle.kts'), 'applicationId = "com.acme.t"');
+    const s = scanLocal(dir, () => []);
+    assert.equal(s.kind, 'tauri');
+    assert.equal(s.dir, dir);
+    assert.equal(s.appId, 'com.acme.t');
+    assert.match(buildCommand('tauri', 'win32'), /tauri\.js android build --debug --apk/);
+    if (spawnSync('python3', ['--version']).status === 0) {
+      const r = parseScan(spawnSync('python3', ['-', dir], { input: SCAN_PY, encoding: 'utf8' }).stdout);
+      assert.equal(r.kind, 'tauri');
+      assert.equal(r.dir, dir);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('missing tools: says what is missing; installs only after the click, then builds', async () => {
+  let there = false;
+  const installs: string[] = [];
+  const tools = {
+    missing: () => (there ? [] : ['Java (OpenJDK 21)', 'Android SDK']),
+    install: async (_s: BuildScan, detail: (d: string) => void) => {
+      detail('Java (1/2)');
+      installs.push('x');
+      there = true;
+    },
+  };
+  const w = world({ tools });
+  try {
+    const no = await w.installer.start();
+    assert.equal(no.ok, false);
+    assert.deepEqual(no.needsTools, ['Java (OpenJDK 21)', 'Android SDK']);
+    assert.match(no.detail, /Java/);
+    assert.equal(installs.length, 0);
+    const yes = await w.installer.start({ installTools: true });
+    assert.equal(yes.ok, true, yes.detail);
+    assert.equal(yes.needsTools, undefined);
+    assert.equal(installs.length, 1);
+    assert.ok(w.statuses.some((s) => s.step === 'tools' && s.detail === 'Java (1/2)'));
+  } finally {
+    w.done();
+  }
+});
+
+test('a failed Gradle build shows the reason, not just "Build failed with an exception"', () => {
+  const log = ['> Task :app:x FAILED', 'FAILURE: Build failed with an exception.', '* What went wrong:', "Execution failed for task ':app:rustBuild'.", '> npm not found', '* Try:', '> Run with --stacktrace'];
+  assert.equal(buildFailureHint(log), "Execution failed for task ':app:rustBuild'. | > npm not found");
+  assert.match(buildFailureHint(['a', 'error: boom', 'b']), /boom/);
+  const masked = ['failed to build Android app: Failed to create a symbolic link', 'FAILURE: Build failed with an exception.', '* What went wrong:', "> A problem occurred starting process 'command 'npm.bat''", '* Try:'];
+  assert.match(buildFailureHint(masked), /symbolic link/);
 });

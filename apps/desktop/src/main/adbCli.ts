@@ -88,7 +88,7 @@ export function adbInputChunks(text: string): string[] {
 }
 
 export class AdbCli implements AdbClientContract {
-  private readonly bin: string;
+  private bin: string;
   private readonly prefixArgs: string[];
   /** Per serial: details that never change while connected (asked once, not on every refresh). */
   private readonly details = new Map<string, Pick<AdbDeviceInfo, 'androidVersion' | 'screenWidth' | 'screenHeight'>>();
@@ -97,6 +97,11 @@ export class AdbCli implements AdbClientContract {
   constructor(binary?: string, prefixArgs: string[] = []) {
     this.bin = binary ?? resolveAdbBinary();
     this.prefixArgs = prefixArgs;
+  }
+
+  /** adb was installed while the app runs. */
+  refreshBinary(): void {
+    if (this.prefixArgs.length === 0 && !path.isAbsolute(this.bin)) this.bin = resolveAdbBinary();
   }
 
   /** The adb executable (for long-running sessions such as the screen stream). */

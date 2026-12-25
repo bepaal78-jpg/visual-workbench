@@ -423,7 +423,7 @@ export function createWorkbenchMcpServer(options: CreateWorkbenchMcpServerOption
     {
       title: 'Install the app on the user\'s phone',
       description:
-        'Builds the Android app of the open project on the user\'s PC (debug build in the PC copy of the project – the server does no build work; build:false = newest existing APK, fetched from the server if needed) and installs + starts it on the phone connected there via adb (USB or wireless debugging). Waits for the phone if it is not connected yet. Use this instead of running adb yourself – the phone is connected to the PC, not to the server. Same as the "Auf mein Handy laden" button.',
+        'Builds the Android app of the open project on the user\'s PC (debug build in the PC copy of the project – the server does no build work; build:false = newest existing APK, fetched from the server if needed) and installs + starts it on the phone connected there via adb (USB or wireless debugging). Waits for the phone if it is not connected yet. needsTools in the answer = build tools are missing on the PC: ask the user to press „Alles installieren & bauen“ (it accepts licences, so only the user can). Use this instead of running adb yourself – the phone is connected to the PC, not to the server. Same as the "Auf mein Handy laden" button.',
       inputSchema: {
         build: z.boolean().optional().describe('Build a fresh APK first (default true); false = install the newest existing APK'),
         waitMs: z.number().int().min(0).max(3600000).optional().describe('How long to wait for a connected phone (default 600000)'),

@@ -5,6 +5,7 @@
  */
 import type {
   AdbDeviceInfo,
+  BuildToolsStatus,
   PhoneInstallStatus,
   ServiceStatusInfo,
   AnnotationAuthor,
@@ -282,8 +283,11 @@ export interface WorkbenchApi {
   /** The page process of a preview died and reloading did not help: recreate the webview. */
   onPreviewRemount?(cb: (ev: PreviewRemountEvent) => void): Unsubscribe;
   /** "Auf mein Handy laden": build (server or PC) → APK → wait for phone → install + start. cancel/status: only abort / read. */
-  phoneInstall?(input?: { build?: boolean; waitMs?: number; cancel?: boolean; status?: boolean }): Promise<PhoneInstallStatus>;
+  phoneInstall?(input?: { build?: boolean; waitMs?: number; cancel?: boolean; status?: boolean; installTools?: boolean }): Promise<PhoneInstallStatus>;
   onPhoneInstall?(cb: (s: PhoneInstallStatus) => void): Unsubscribe;
+  /** What is missing to build Android apps on this PC; 'install' gets everything. */
+  buildTools?(action?: 'status' | 'install' | 'cancel'): Promise<BuildToolsStatus>;
+  onBuildTools?(cb: (s: BuildToolsStatus) => void): Unsubscribe;
   /** Leistungs-Wächter: durations + CPU/RAM of the Workbench right now. */
   getPerf?(): Promise<PerfSnapshot>;
   /** Native app (Electron/Tauri/.NET/Flutter) docked into the desktop preview. */

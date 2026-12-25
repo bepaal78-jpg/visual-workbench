@@ -463,7 +463,7 @@ export class DevServerManager extends EventEmitter<DevServerManagerEvents> {
     this.pushLog('system', '■ Dev-Server wird beendet…');
     const exited = this.exitPromise ?? Promise.resolve();
     // Windows: capture process tree asynchronously so stopping never freezes the main thread.
-    const tree = this.opts.platform === 'win32' && child.pid != null ? await windowsDescendantsAsync(child.pid) : [];
+    const tree = this.opts.platform === 'win32' && child.pid != null ? descendantsOf(await windowsProcesses(), child.pid) : [];
     // Flutter: quit via its own key command first, so the web server and Dart processes end cleanly.
     if (this.state.framework === 'flutter' && child.stdin && !child.stdin.destroyed && child.exitCode === null) {
       try {
@@ -477,7 +477,7 @@ export class DevServerManager extends EventEmitter<DevServerManagerEvents> {
       await killProcessTree(child.pid, this.opts.platform);
     }
     await Promise.race([exited, new Promise<void>((r) => setTimeout(r, this.opts.killTimeoutMs).unref?.())]);
-    for (const pid of tree) killPidSync(pid);
+    await killSurvivors(tree);
     if (this.child === child) {
       // Process did not report exit in time – force state anyway.
       this.child = null;
@@ -1086,36 +1086,71 @@ export function commandPort(command: string, url: string | null): number | null 
   return null;
 }
 
-/** All descendant PIDs of `root` (Windows), deepest first (async, never blocks main thread). */
-async function windowsDescendantsAsync(root: number): Promise<number[]> {
-  const outText = await execText(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-Command', 'Get-CimInstance Win32_Process | % { "$($_.ProcessId) $($_.ParentProcessId)" }'],
-    8000,
-  );
-  const kids = new Map<number, number[]>();
-  for (const line of outText.split(/\r?\n/)) {
-    const [pid, ppid] = line.trim().split(/\s+/).map(Number);
-    if (!pid || ppid == null || pid === ppid) continue;
-    (kids.get(ppid) ?? kids.set(ppid, []).get(ppid)!).push(pid);
-  }
-  const out: number[] = [];
-  const walk = (pid: number, depth: number): void => {
+export interface ProcessRow {
+  pid: number;
+  ppid: number;
+  /** Creation time (any increasing number). */
+  created: number;
+}
+
+/**
+ * Descendants of `root`, deepest first. Windows keeps the parent number of a process after that parent is
+ * gone and gives the number to new processes: without comparing the start times, a dev server that got an old
+ * number would "own" strangers – csrss.exe and with it all of Windows in the worst case.
+ */
+export function descendantsOf(rows: ProcessRow[], root: number): ProcessRow[] {
+  const byPid = new Map(rows.map((r) => [r.pid, r]));
+  const out: ProcessRow[] = [];
+  const seen = new Set<number>([root]);
+  const walk = (parent: ProcessRow, depth: number): void => {
     if (depth > 12) return;
-    for (const c of kids.get(pid) ?? []) {
+    for (const c of rows) {
+      if (c.ppid !== parent.pid || seen.has(c.pid) || c.created < parent.created) continue;
+      seen.add(c.pid);
       walk(c, depth + 1);
       out.push(c);
     }
   };
-  walk(root, 0);
+  const top = byPid.get(root);
+  if (top) walk(top, 0);
   return out;
 }
 
-function killPidSync(pid: number): void {
+async function windowsProcesses(): Promise<ProcessRow[]> {
+  const outText = await execText(
+    'powershell.exe',
+    // Milliseconds: ticks do not fit into a JS number exactly. Processes without a start time are Windows' own.
+    ['-NoProfile', '-NonInteractive', '-Command', 'Get-CimInstance Win32_Process | ? { $_.CreationDate } | % { "$($_.ProcessId) $($_.ParentProcessId) $([math]::Floor($_.CreationDate.Ticks / 10000))" }'],
+    8000,
+  );
+  const rows: ProcessRow[] = [];
+  for (const line of outText.split(/\r?\n/)) {
+    const [pid, ppid, created] = line.trim().split(/\s+/).map(Number);
+    if (pid && ppid !== undefined && created && pid !== ppid) rows.push({ pid, ppid, created });
+  }
+  return rows;
+}
+
+const isAlive = (pid: number): boolean => {
   try {
-    process.kill(pid, 'SIGKILL');
+    process.kill(pid, 0);
+    return true;
   } catch {
-    /* already gone */
+    return false;
+  }
+};
+
+/** Ends what is left of a process tree – only processes that are still the same ones (number and start time). */
+async function killSurvivors(tree: ProcessRow[]): Promise<void> {
+  if (!tree.some((t) => isAlive(t.pid))) return;
+  const now = new Map((await windowsProcesses()).map((r) => [r.pid, r.created]));
+  for (const t of tree) {
+    if (now.get(t.pid) !== t.created) continue;
+    try {
+      process.kill(t.pid, 'SIGKILL');
+    } catch {
+      /* already gone */
+    }
   }
 }
 

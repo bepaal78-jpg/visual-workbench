@@ -4,6 +4,23 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.106] - 2026-12-25
+
+### Added
+- One click installs everything needed to build phone apps on Windows: Java, Android SDK/NDK and, depending on the project, Rust, Node.js, Flutter and Git. Offered on the first start, in *To phone* and in the settings; no admin rights, nothing on the system is changed, every download has a pinned checksum.
+- Tauri 2 apps can be built and loaded onto the phone.
+
+### Changed
+- Much less memory: the second copy of the chat page that was kept ready for its settings is now loaded when the pointer reaches the settings button and freed again after three minutes.
+- Android builds use their own Gradle process, which ends after 10 idle minutes instead of 3 hours.
+- The performance data in `workbench_get_state` names what each process shows and counts only its own memory.
+
+### Fixed
+- Windows: stopping a dev server could end programs that have nothing to do with it, in the worst case Windows itself (blue screen when the Workbench ran as administrator), because Windows reuses process numbers. Start times are now compared.
+- “JAVA_HOME is not set” when building: the Workbench says which tools are missing and installs them.
+- Builds of server projects failed when the project contains a public certificate list (`.pem`): it is now copied to the PC. Files with private keys still never are.
+- A failed build shows the reason (Gradle's “What went wrong”) instead of only “Build failed with an exception”.
+
 ## [0.1.105] - 2026-12-25
 
 ### Added
@@ -157,7 +174,8 @@ First public release.
 - Built-in MCP server, so agents can see and drive the previews.
 - Remote projects over SSH, mirrored on your PC.
 
-[Unreleased]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.105...HEAD
+[Unreleased]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.106...HEAD
+[0.1.106]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.105...v0.1.106
 [0.1.105]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.104...v0.1.105
 [0.1.104]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.103...v0.1.104
 [0.1.103]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.102...v0.1.103

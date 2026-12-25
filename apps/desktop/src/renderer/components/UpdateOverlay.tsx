@@ -4,7 +4,7 @@ import { useAppUpdateState } from '../hooks/useAppUpdateState';
 
 const GREETED_KEY = 'wb:update-greeted';
 
-function Bar({ progress }: { progress?: number }) {
+export function ProgressBar({ progress }: { progress?: number }) {
   return (
     <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-white/8">
       {progress === undefined ? (
@@ -65,7 +65,7 @@ export function UpdateOverlay() {
             <div className="text-[15px] font-semibold text-fg">Update auf Version {state.latest} wird installiert</div>
             <div className="text-[12.5px] text-muted">Die Workbench startet gleich neu – deine Projekte und Einstellungen bleiben erhalten.</div>
           </div>
-          <Bar />
+          <ProgressBar />
         </div>
       </div>
     );
@@ -117,7 +117,7 @@ export function UpdateOverlay() {
             )}
           </div>
           {busy ? (
-            <Bar progress={state.status === 'downloading' ? state.progress : undefined} />
+            <ProgressBar progress={state.status === 'downloading' ? state.progress : undefined} />
           ) : (
             <button
               type="button"

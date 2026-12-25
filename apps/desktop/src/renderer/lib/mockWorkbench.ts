@@ -7,6 +7,7 @@ import { applyWhiteboardOps, emptyWhiteboard, mergeWhiteboards, normalizeWhitebo
  * be designed and clicked through without the main process.
  */
 import type {
+  BuildToolsStatus,
   AdbDeviceInfo,
   CaptureResult,
   ChatMessage,
@@ -230,7 +231,50 @@ export function createMockWorkbenchApi(): WorkbenchApi {
     });
   };
 
+  // `?tools=1`: a PC without any build tools (installs in a few seconds).
+  const mockTools: BuildToolsStatus = {
+    supported: new URLSearchParams(window.location.search).has('tools'),
+    running: false,
+    tools: [
+      { id: 'jdk', label: 'Java (OpenJDK 21)', mb: 193, ok: false },
+      { id: 'sdk', label: 'Android SDK', mb: 340, ok: false },
+      { id: 'rust', label: 'Rust', mb: 390, ok: false },
+      { id: 'node', label: 'Node.js', mb: 36, ok: true },
+    ],
+    missing: ['jdk', 'sdk', 'rust'],
+    missingMb: 923,
+  };
+  const toolListeners = new Set<(s: BuildToolsStatus) => void>();
+  const setTools = (patch: Partial<BuildToolsStatus>): void => {
+    Object.assign(mockTools, patch);
+    toolListeners.forEach((cb) => cb({ ...mockTools }));
+  };
+  let toolTimer: number | undefined;
+
   const api: WorkbenchApi = {
+    async buildTools(action) {
+      if (action === 'cancel') {
+        window.clearInterval(toolTimer);
+        setTools({ running: false, detail: undefined, progress: undefined });
+      } else if (action === 'install' && !mockTools.running) {
+        let p = 0;
+        setTools({ running: true, detail: 'Java (OpenJDK 21) (1/3): wird geladen (0 %)', progress: 0 });
+        toolTimer = window.setInterval(() => {
+          p += 0.1;
+          if (p < 1) return setTools({ detail: `Java (OpenJDK 21) (1/3): wird geladen (${Math.round(p * 100)} %)`, progress: p });
+          window.clearInterval(toolTimer);
+          setTools({ running: false, detail: undefined, progress: undefined, missing: [], missingMb: 0, tools: mockTools.tools.map((t) => ({ ...t, ok: true })) });
+        }, 200);
+      }
+      return { ...mockTools };
+    },
+    async phoneInstall() {
+      return { running: false, step: 'idle', detail: '' };
+    },
+    onBuildTools(cb) {
+      toolListeners.add(cb);
+      return () => toolListeners.delete(cb);
+    },
     async getState() {
       return snapshot();
     },
