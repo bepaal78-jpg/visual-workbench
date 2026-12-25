@@ -22,15 +22,15 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.4",
-    "@types/node": "^22.15.0",
-    "@types/react": "^19.1.2",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.1.2",
-    "@vitejs/plugin-react": "^4.4.1",
-    "concurrently": "^9.1.2",
-    "electron": "^44.10.1",
+    "@vitejs/plugin-react": "^6.3.1",
+    "concurrently": "^10.1.0",
+    "electron": "^45.8.1",
     "tailwindcss": "^4.1.4",
-    "vite": "^6.3.2",
-    "wait-on": "^8.0.3"
+    "vite": "^8.4.4",
+    "wait-on": "^9.5.1"
   },
   "scripts": {
     "dev:renderer": "vite",
