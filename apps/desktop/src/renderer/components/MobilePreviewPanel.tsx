@@ -441,6 +441,7 @@ export function MobilePreviewPanel({ active = true, maximized, onToggleMaximize,
                     <SplitFrame
                       surface="mobile"
                       index={n + 1}
+                      slot={k}
                       initialUrl={currentUrl || targetUrl}
                       userAgent={simProfile.userAgent}
                       onClose={() => {

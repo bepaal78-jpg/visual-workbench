@@ -3054,7 +3054,16 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
         return;
       }
       if (params['partition'] === COMPARE_PARTITION) return;
-      if (/ WBSplit\b/.test(params['useragent'] ?? '')) return;
+      if (/ WBSplit\b/.test(params['useragent'] ?? '')) {
+        // A split view as its own device has its own session: prepare it like the shared ones.
+        const partition = params['partition'] ?? '';
+        if (/^persist:wb-(desktop|mobile)-\d+$/.test(partition)) {
+          const ses = electronSession.fromPartition(partition);
+          previewOrigin.trustAliasCert(ses);
+          previewOrigin.redirectLiveToAlias(ses);
+        }
+        return;
+      }
       // Keep default backgroundThrottling=true so minimized/hidden previews don't burn laptop CPU.
       preview.noteWillAttach(params);
     });

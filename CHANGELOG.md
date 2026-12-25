@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.107] - 2026-12-25
+
+### Added
+- The setup card for the phone build tools can be minimized while it installs. It opens again by itself if something goes wrong.
+- Split view: every extra view can be its own device with its own storage and login, to test apps that work across several devices or accounts.
+
+### Fixed
+- The update card and the setup card no longer cover each other.
+
 ## [0.1.106] - 2026-12-25
 
 ### Added
@@ -174,7 +183,8 @@ First public release.
 - Built-in MCP server, so agents can see and drive the previews.
 - Remote projects over SSH, mirrored on your PC.
 
-[Unreleased]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.106...HEAD
+[Unreleased]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.107...HEAD
+[0.1.107]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.106...v0.1.107
 [0.1.106]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.105...v0.1.106
 [0.1.105]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.104...v0.1.105
 [0.1.104]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.103...v0.1.104

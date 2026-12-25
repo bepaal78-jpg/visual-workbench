@@ -585,6 +585,7 @@ export function DesktopPreviewPanel({ zoomOverride, maximized, onToggleMaximize,
                         <SplitFrame
                           surface="desktop"
                           index={i + 1}
+                          slot={k}
                           initialUrl={currentUrl || targetUrl}
                           onClose={() => {
                             setSplitKeys((keys) => keys.filter((x) => x !== k));

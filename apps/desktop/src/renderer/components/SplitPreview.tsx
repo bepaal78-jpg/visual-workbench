@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { RotateCw, X } from 'lucide-react';
+import { MonitorSmartphone, RotateCw, X } from 'lucide-react';
 import type { WebviewElement } from '../types/webview';
 import { displayUrl, normalizeUrlInput } from '../lib/format';
+import { usePersistentState } from '../hooks/usePersistentState';
 import { Select } from './ui';
 
 /** Marker the main process uses to keep split views out of MCP/annotation surfaces. */
@@ -26,7 +27,8 @@ export function SplitSelect({ value, max, onChange }: { value: number; max: numb
 }
 
 /**
- * One extra view of the split: same login (shared partition) as the main preview, own page.
+ * One extra view of the split: same login (shared partition) as the main preview, own page. With
+ * "own device" it gets its own storage and login, so apps that work across devices see a second one.
  * It is not the AI's preview surface – marking and MCP stay on the main view.
  */
 export function SplitFrame({
@@ -34,16 +36,20 @@ export function SplitFrame({
   initialUrl,
   userAgent,
   index,
+  slot,
   onClose,
 }: {
   surface: 'desktop' | 'mobile';
   initialUrl: string;
   userAgent?: string;
   index: number;
+  /** Stays the same while other views are closed: names the storage of an "own device" view. */
+  slot: number;
   onClose: () => void;
 }) {
   const ref = useRef<WebviewElement | null>(null);
-  const [src] = useState(initialUrl);
+  const [src, setSrc] = useState(initialUrl);
+  const [own, setOwn] = usePersistentState<boolean>(`splitOwnDevice:${surface}:${slot}`, false);
   const [url, setUrl] = useState(initialUrl);
   const [input, setInput] = useState(displayUrl(initialUrl));
   const [editing, setEditing] = useState(false);
@@ -66,7 +72,7 @@ export function SplitFrame({
       el.removeEventListener('did-start-loading', onStart);
       el.removeEventListener('did-stop-loading', onStop);
     };
-  }, []);
+  }, [own]);
   useEffect(() => {
     if (!editing) setInput(displayUrl(url));
   }, [url, editing]);
@@ -87,10 +93,11 @@ export function SplitFrame({
     <>
       <webview
         ref={ref}
+        key={own ? 'own' : 'shared'}
         data-split={`${surface}-${index}`}
         useragent={ua}
         src={src}
-        partition={`persist:wb-${surface}`}
+        partition={own ? `persist:wb-${surface}-${slot}` : `persist:wb-${surface}`}
         allowpopups={'true' as unknown as boolean}
         className="h-full w-full"
       />
@@ -117,6 +124,20 @@ export function SplitFrame({
             }}
             className="w-[180px] min-w-0 bg-transparent font-mono text-[11px] text-white outline-none"
           />
+          <button
+            type="button"
+            title={own ? 'Eigenes Gerät ist an: eigener Speicher und eigene Anmeldung' : 'Als eigenes Gerät öffnen (eigener Speicher, eigene Anmeldung)'}
+            aria-pressed={own}
+            data-split-own
+            onClick={() => {
+              setSrc(url);
+              setOwn(!own);
+            }}
+            className={`flex items-center gap-1 rounded-full px-1 py-0.5 ${own ? 'bg-emerald-500/25 text-emerald-300' : 'hover:bg-white/20'}`}
+          >
+            <MonitorSmartphone size={11} />
+            {own && <span>Eigenes Gerät</span>}
+          </button>
           <button type="button" title="Neu laden" onClick={() => ref.current?.reload()} className="rounded-full p-0.5 hover:bg-white/20">
             <RotateCw size={11} className={loading ? 'animate-spin' : undefined} />
           </button>

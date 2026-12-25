@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, Download, Hammer, LoaderCircle, X } from 'lucide-react';
+import { Check, Download, Hammer, LoaderCircle, Minus, X } from 'lucide-react';
 import { useWorkbenchState } from '../state/WorkbenchContext';
 import { useBuildTools } from '../hooks/useBuildTools';
 import type { BuildToolsStatus } from '../types/workbenchApi';
@@ -84,7 +84,7 @@ export function BuildToolsPanel({ status }: { status: BuildToolsStatus }) {
   );
 }
 
-/** First start: offers to install everything for building phone apps; stays visible while it runs. */
+/** First start: offers to install everything for building phone apps. While it runs it can be minimized to a small pill. */
 export function BuildToolsCard({ hold }: { hold: boolean }) {
   const status = useBuildTools();
   const [later, setLater] = useState(() => {
@@ -95,10 +95,22 @@ export function BuildToolsCard({ hold }: { hold: boolean }) {
     }
   });
   const [ran, setRan] = useState(false);
+  const [mini, setMini] = useState(false);
   const running = status?.running ?? false;
+  const failed = !running && !!status && (!!status.error || status.missing.length > 0);
   useEffect(() => {
     if (running) setRan(true);
   }, [running]);
+  // Minimized: a problem opens the card again, success only shows briefly.
+  useEffect(() => {
+    if (!mini || running || !ran) return;
+    if (failed) return setMini(false);
+    const t = window.setTimeout(() => {
+      setRan(false);
+      setMini(false);
+    }, 5000);
+    return () => window.clearTimeout(t);
+  }, [mini, running, ran, failed]);
   const close = () => {
     setLater(true);
     setRan(false);
@@ -111,9 +123,24 @@ export function BuildToolsCard({ hold }: { hold: boolean }) {
   if (!status?.supported || hold) return null;
   const offer = status.missing.length > 0 && !later;
   if (!offer && !running && !ran) return null;
+  if (mini && !failed) {
+    return (
+      <button
+        type="button"
+        onClick={() => setMini(false)}
+        className="wb-update-card pointer-events-auto flex h-8 items-center gap-2 rounded-full border border-line bg-elevated/95 px-3 text-[11.5px] text-muted shadow-[0_8px_20px_-10px_rgb(0_0_0_/_0.8)] transition-colors hover:bg-hover hover:text-fg"
+        aria-label="Apps fürs Handy bauen"
+        title={running ? status.detail : 'Fertig eingerichtet.'}
+        data-build-tools-mini
+      >
+        {running ? <LoaderCircle size={12} className="shrink-0 animate-spin" /> : <Check size={12} className="shrink-0 text-ok" />}
+        {!running ? <span>Fertig eingerichtet.</span> : status.progress === undefined ? <Hammer size={12} /> : <span className="tabular-nums">{`${Math.round(status.progress * 100)} %`}</span>}
+      </button>
+    );
+  }
   return (
     <div
-      className="wb-update-card fixed right-4 bottom-4 z-[140] w-[320px] rounded-[12px] border border-line bg-elevated/95 p-3.5 shadow-[0_12px_32px_-12px_rgb(0_0_0_/_0.8)]"
+      className="wb-update-card pointer-events-auto w-[320px] rounded-[12px] border border-line bg-elevated/95 p-3.5 shadow-[0_12px_32px_-12px_rgb(0_0_0_/_0.8)]"
       role="region"
       aria-label="Apps fürs Handy bauen"
       data-build-tools-card
@@ -128,7 +155,11 @@ export function BuildToolsCard({ hold }: { hold: boolean }) {
             {running ? 'Wird eingerichtet – du kannst weiterarbeiten.' : status.missing.length > 0 ? 'Dafür fehlen auf diesem PC noch ein paar Programme.' : 'Fertig eingerichtet.'}
           </div>
         </div>
-        {!running && (
+        {running ? (
+          <button type="button" onClick={() => setMini(true)} className="rounded-[6px] p-1 text-faint transition-colors hover:bg-hover hover:text-fg" aria-label="Minimieren" title="Minimieren" data-build-tools-minimize>
+            <Minus size={14} />
+          </button>
+        ) : (
           <button type="button" onClick={close} className="rounded-[6px] p-1 text-faint transition-colors hover:bg-hover hover:text-fg" aria-label="Später" title="Später (steht auch in den Einstellungen)">
             <X size={14} />
           </button>

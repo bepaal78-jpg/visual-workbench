@@ -94,8 +94,9 @@ function AppShell() {
         <WorkspaceShell />
       </main>
       <Toasts />
-      <UpdateOverlay />
-      <BuildToolsCard hold={guideOpen || settingsModal.open} />
+      <UpdateOverlay>
+        <BuildToolsCard hold={guideOpen || settingsModal.open} />
+      </UpdateOverlay>
       {paletteOpen && (
         <CommandPalette
           onClose={() => setPaletteOpen(false)}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Check, X } from 'lucide-react';
 import { useAppUpdateState } from '../hooks/useAppUpdateState';
 
@@ -26,9 +26,10 @@ function Logo({ size }: { size: number }) {
 /**
  * Self-update without a frozen window: a small card while the new version downloads and unpacks
  * (work goes on), a full-window install animation while the app restarts, and a short greeting
- * after the first start of the new version.
+ * after the first start of the new version. Other cards of this corner come in as children and
+ * are stacked above it instead of being covered.
  */
-export function UpdateOverlay() {
+export function UpdateOverlay({ children }: { children?: ReactNode }) {
   const state = useAppUpdateState();
   const [dismissedReady, setDismissedReady] = useState<string | null>(null);
   const [greeting, setGreeting] = useState<{ from: string; to: string } | null>(null);
@@ -73,10 +74,9 @@ export function UpdateOverlay() {
 
   const busy = state?.status === 'downloading' || state?.status === 'installing';
   const ready = state?.status === 'ready' && state.latest && dismissedReady !== state.latest;
-  if (!busy && !ready && !greeting) return null;
-
   return (
     <div className="pointer-events-none fixed right-4 bottom-4 z-[150] flex flex-col items-end gap-2">
+      {children}
       {greeting && (
         <div className="wb-update-card pointer-events-auto flex w-[300px] items-center gap-3 rounded-[12px] border border-line bg-elevated/95 p-3 shadow-[0_12px_32px_-12px_rgb(0_0_0_/_0.8)]" role="status">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-300">
