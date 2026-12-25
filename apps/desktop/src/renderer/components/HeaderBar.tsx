@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowRightLeft, ChevronDown, CircleHelp, Crosshair, MessageSquare, Monitor, MonitorSmartphone, PanelBottom, PenTool, Pin, PinOff, Play, RotateCw, Settings, Smartphone, Square } from 'lucide-react';
 import { formatHotkeyParts, resolveAllHotkeys } from '@visual-workbench/core';
-import { useWorkbenchState, type UltrawideArrangement } from '../state/WorkbenchContext';
+import { useWorkbenchState } from '../state/WorkbenchContext';
 import {
   basename,
   cn,
@@ -9,13 +9,14 @@ import {
   DEV_STATUS_TONE,
   FRAMEWORK_LABELS,
   hostOf,
+  normPath,
 } from '../lib/format';
 import { ProjectSwitcherPopover } from './ProjectSwitcherPopover';
 import { setWorkbenchPage, useWorkbenchPage, type WorkbenchPage } from '../state/workbenchPage';
 import { DetachMenu } from './DetachButton';
 import { UpdateBadge } from './UpdateBadge';
 import { PANEL_LABELS, usePanelVisibility, type PanelKey } from '../state/panelVisibility';
-import { Badge, Button, IconButton, NoProjectIcon, ProjectMonogram, Select, StatusDot } from './ui';
+import { Badge, Button, IconButton, NoProjectIcon, ProjectMonogram, Select, StatusDot, rovingIndex } from './ui';
 
 export function HeaderBar({
   onShowShortcuts,
@@ -60,9 +61,8 @@ export function HeaderBar({
   const settingsHotkeyLabel = formatHotkeyParts(hotkeys.openSettings).join('+');
   const shortcutsHotkeyLabel = formatHotkeyParts(hotkeys.showShortcuts).join('+');
   const targets = state.detectedTargets ?? [];
-  const norm = (p: string): string => p.replace(/[\\/]+$/, '').toLowerCase();
   const activeEntry = config.projectPath
-    ? (state.knownProjects ?? []).find((p) => norm(p.path) === norm(config.projectPath))
+    ? (state.knownProjects ?? []).find((p) => normPath(p.path) === normPath(config.projectPath))
     : undefined;
   const projectLabel =
     activeEntry?.title ||
@@ -79,7 +79,7 @@ export function HeaderBar({
         <img
           src="./icon.svg"
           alt="Visual Workbench"
-          className="h-7 w-7"
+          className="h-7 w-7 rounded-[8px] ring-1 ring-white/15"
         />
       </div>
 
@@ -98,7 +98,7 @@ export function HeaderBar({
           aria-expanded={projectsOpen}
           className={cn('max-w-[230px] px-2 text-fg', projectsOpen && 'bg-white/[0.12] text-fg')}
         >
-          <span className="truncate text-[12.5px] font-medium">
+          <span className="truncate text-[12.5px] font-medium" data-no-i18n={projectLabel ? true : undefined}>
             {projectLabel || 'Projekt wählen'}
           </span>
         </Button>
@@ -191,7 +191,7 @@ export function HeaderBar({
         >
           <ArrowRightLeft size={12} />
           <span className="truncate">
-            Chat: <span className="font-medium">{followHint.title}</span> – wechseln
+            Chat: <span className="font-medium" data-no-i18n>{followHint.title}</span> – wechseln
           </span>
         </button>
       )}
@@ -214,6 +214,7 @@ export function HeaderBar({
           size="md"
           variant={marking ? 'primary' : 'default'}
           aria-pressed={marking}
+          aria-label={marking ? 'Markieren aktiv' : 'Markieren'}
           data-mark-toggle
           icon={<Crosshair size={13} />}
           onClick={() => setInteractionMode(marking ? 'interact' : 'annotate')}
@@ -293,6 +294,7 @@ function PanelEyeToggles() {
             type="button"
             aria-pressed={!isHidden}
             data-eye-toggle={p.key}
+            aria-label={PANEL_LABELS[p.key]}
             title={`${PANEL_LABELS[p.key]} ${isHidden ? 'einblenden' : 'ausblenden'}`}
             onClick={() => toggle(p.key)}
             className={cn(
@@ -319,6 +321,8 @@ function PageTabs() {
       type="button"
       role="tab"
       aria-selected={page === id}
+      aria-label={label}
+      tabIndex={page === id ? 0 : -1}
       title={title}
       onClick={() => setWorkbenchPage(id)}
       className={cn(
@@ -334,7 +338,18 @@ function PageTabs() {
     </button>
   );
   return (
-    <div role="tablist" aria-label="Seite" className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-[10px] bg-white/[0.04] p-0.5">
+    <div
+      role="tablist"
+      aria-label="Seite"
+      onKeyDown={(e) => {
+        const next = rovingIndex(e.key, page === 'workspace' ? 0 : 1, 2);
+        if (next === null) return;
+        e.preventDefault();
+        setWorkbenchPage(next === 0 ? 'workspace' : 'whiteboard');
+        e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus();
+      }}
+      className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-[10px] bg-white/[0.04] p-0.5"
+    >
       {tab('workspace', 'Vorschau', <MonitorSmartphone size={13} />, 'Vorschau: Desktop, Handy und Markierungen')}
       {tab('whiteboard', 'Whiteboard', <PenTool size={13} />, 'Whiteboard dieses Projekts – Notizen, Übersichten und Flussdiagramme (auch von der KI)')}
     </div>

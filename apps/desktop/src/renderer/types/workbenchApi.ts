@@ -220,6 +220,8 @@ export interface WorkbenchApi {
   onVersionView?(cb: (view: VersionView) => void): () => void;
   /** What the user sees in the main window (layout, hidden panels, mode) – for the AI. */
   reportUiContext?(ctx: WorkbenchUiContext): Promise<void>;
+  /** The AI needs a preview that is hidden: show it. */
+  onShowSurface?(cb: (surface: SurfaceType) => void): () => void;
 
   /** Switches to the project of the open chat (after a „Chat gehört zu …“ hint). */
   applyProjectFollow?(): Promise<WorkbenchStateSnapshot>;

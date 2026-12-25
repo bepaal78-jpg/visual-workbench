@@ -34,7 +34,7 @@ async function readJson<T>(p: string): Promise<T | null> {
   if (text == null) return null;
   try {
     // Tolerate a UTF-8 BOM (common on Windows).
-    const parsed: unknown = JSON.parse(text.replace(/^﻿/, ''));
+    const parsed: unknown = JSON.parse(text.replace(/^\uFEFF/, ''));
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as T) : null;
   } catch {
     return null;

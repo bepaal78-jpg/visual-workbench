@@ -11,10 +11,12 @@ import { ServerOpenDialog } from './components/servers/ServerPanels';
 import { ChatPanel } from './components/ChatPanel';
 import { DesktopPreviewPanel } from './components/DesktopPreviewPanel';
 import { MobilePreviewPanel } from './components/MobilePreviewPanel';
+import { Button } from './components/ui';
 import { UpdateOverlay } from './components/UpdateOverlay';
 import { DetachButton } from './components/DetachButton';
 import { DETACHED_PANEL, PANEL_WINDOW_LABELS } from './state/windowPanels';
-import { usePanelVisibility } from './state/panelVisibility';
+import { showPanel, usePanelVisibility } from './state/panelVisibility';
+import { setWorkbenchPage } from './state/workbenchPage';
 import { cn, isTypingTarget } from './lib/format';
 
 export function App() {
@@ -26,7 +28,7 @@ export function App() {
 }
 
 function AppShell() {
-  const { state, loadError } = useWorkbench();
+  const { state, loadError, retryLoad } = useWorkbench();
   const [settingsModal, setSettingsModal] = useState<{ open: boolean; page: SettingsPageId | null }>({
     open: false,
     page: null,
@@ -54,6 +56,9 @@ function AppShell() {
             <pre className="max-w-xl rounded-md border border-line bg-surface px-3 py-2 font-mono text-[11px] whitespace-pre-wrap text-danger">
               {loadError}
             </pre>
+            <Button variant="primary" onClick={retryLoad}>
+              Erneut versuchen
+            </Button>
           </>
         ) : (
           <>
@@ -89,13 +94,14 @@ function AppShell() {
       </main>
       <Toasts />
       <UpdateOverlay />
-      <CommandPalette
-        open={paletteOpen}
-        onClose={() => setPaletteOpen(false)}
-        onShowShortcuts={() => openSettings('keybindings')}
-        onShowGuide={() => setGuideOpen(true)}
-        onOpenSettings={() => openSettings()}
-      />
+      {paletteOpen && (
+        <CommandPalette
+          onClose={() => setPaletteOpen(false)}
+          onShowShortcuts={() => openSettings('keybindings')}
+          onShowGuide={() => setGuideOpen(true)}
+          onOpenSettings={() => openSettings()}
+        />
+      )}
       <GuideDialog
         open={guideOpen}
         onClose={() => setGuideOpen(false)}
@@ -116,6 +122,14 @@ function AppShell() {
 function UiContextReporter() {
   const { api, state, resolvedLayout, ultrawideArrangement, interactionMode } = useWorkbench();
   const { hidden } = usePanelVisibility();
+  useEffect(
+    () =>
+      api.onShowSurface?.((surface) => {
+        setWorkbenchPage('workspace');
+        showPanel(surface);
+      }),
+    [api],
+  );
   const view = resolvedLayout === 'ultrawide_21_9' ? `21:9 ${ultrawideArrangement}` : `16:9 ${state?.config.standardViewportTab ?? ''}`.trim();
   const hiddenPanels = (Object.keys(hidden) as (keyof typeof hidden)[]).filter((k) => hidden[k]).join(',');
   useEffect(() => {
@@ -277,7 +291,7 @@ function ToastItem({
         className={cn('mt-px shrink-0', tone === 'error' ? 'text-danger' : tone === 'ok' ? 'text-ok' : 'text-accent')}
       />
       <span className="min-w-0 flex-1 break-words text-fg">{text}</span>
-      <button type="button" aria-label="Schließen" onClick={() => onDismiss(id)} className="text-faint hover:text-fg">
+      <button type="button" aria-label="Schließen" onClick={() => onDismiss(id)} className="-m-1 rounded p-1 text-faint hover:text-fg">
         <X size={12} />
       </button>
     </div>

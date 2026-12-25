@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, type Dirent } from 'node:fs';
 import path from 'node:path';
 import type { PhoneInstallOptions, PhoneInstallStatus } from '@visual-workbench/core';
+import { installRefusal } from './adbDeploy.js';
 
 export type { PhoneInstallOptions, PhoneInstallStatus };
 
@@ -242,6 +243,8 @@ export interface PhoneInstallDeps {
   pickDevice(): Promise<PhoneDevice | null>;
   /** Kick a reconnect of a saved WLAN phone (best effort). */
   reconnect(): Promise<void>;
+  /** What the user has to do on a phone that is there but not usable yet ("tap Allow"). */
+  phoneHint?(): string | null;
   install(serial: string, apkPath: string): Promise<void>;
   packageName(apkPath: string): Promise<string | null>;
   launch(serial: string, pkg: string): Promise<void>;
@@ -432,9 +435,10 @@ export class PhoneInstaller {
     let lastReconnect = 0;
     while (!device) {
       this.check(signal);
-      if (this.now() >= waitUntil) throw new Error('Kein Handy verbunden. USB-Kabel einstecken (USB-Debugging an) oder per WLAN koppeln – dann nochmal drücken.');
+      if (this.now() >= waitUntil) throw new Error(deps.phoneHint?.() ?? 'Kein Handy verbunden. USB-Kabel einstecken (USB-Debugging an) oder per WLAN koppeln – dann nochmal drücken.');
       const left = Math.ceil((waitUntil - this.now()) / 60_000);
-      this.set({ step: 'wait', detail: `${name} ist bereit – warte auf dein Handy (USB oder WLAN-Debugging, noch ${left} Min.)…`, apk: name });
+      const hint = deps.phoneHint?.();
+      this.set({ step: 'wait', detail: hint ? `${name} ist bereit – ${hint}` : `${name} ist bereit – warte auf dein Handy (USB oder WLAN-Debugging, noch ${left} Min.)…`, apk: name });
       if (this.now() - lastReconnect > 15_000) {
         lastReconnect = this.now();
         await deps.reconnect().catch(() => undefined);
@@ -450,16 +454,19 @@ export class PhoneInstaller {
       await deps.install(device.serial, localApk);
     } catch (err) {
       const msg = (err as Error).message || String(err);
-      if (/UPDATE_INCOMPATIBLE|signatures do not match/i.test(msg)) {
-        throw new Error('Auf dem Handy ist eine anders signierte Version dieser App installiert – die einmal am Handy deinstallieren, dann nochmal drücken.');
-      }
+      // The phone said no: asking again would only show the same answer later.
+      const refused = installRefusal(msg);
+      if (refused) throw new Error(refused);
+      this.check(signal);
       // WLAN connections drop; one reconnect + retry.
       this.set({ detail: `Verbindung gestört – versuche ${name} nochmal…` });
       await deps.reconnect().catch(() => undefined);
       const again = await deps.pickDevice();
       if (!again) throw new Error(`Installation abgebrochen: ${msg}`);
       device = again;
-      await deps.install(device.serial, localApk);
+      await deps.install(device.serial, localApk).catch((e: Error) => {
+        throw new Error(installRefusal(e.message) ?? `Installation abgebrochen: ${e.message}`);
+      });
     }
     this.check(signal);
     const pkg = (await deps.packageName(localApk).catch(() => null)) ?? appId;

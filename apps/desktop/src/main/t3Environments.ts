@@ -318,10 +318,6 @@ export function setExtraSshEnvironmentsFile(file: string): void {
   extraEnvironmentsFile = file;
 }
 
-export function extraSshEnvironmentsFile(): string | null {
-  return extraEnvironmentsFile;
-}
-
 /** SSH profiles of T3 desktop only (read-only for the Workbench). */
 export async function listT3SshEnvironments(): Promise<SshEnvironment[]> {
   const catalog = await readDesktopCatalog().catch(() => null);

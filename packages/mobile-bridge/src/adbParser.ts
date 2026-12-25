@@ -8,12 +8,12 @@ export function parseAdbDevicesOutput(output: string): AdbDeviceInfo[] {
     if (!line || line.startsWith('*') || line.startsWith('List of devices') || line.startsWith('adb server')) {
       continue;
     }
-    const tokens = line.split(/\s+/);
-    const serial = tokens[0];
+    // A phone announced twice in the WLAN has a space in its name: `adb-R5C-abc (2)._adb-tls-connect._tcp`.
+    const [, serial, rest = ''] = /^(adb-.*?\._adb[\w-]*\._tcp\.?|\S+)(?:\s+(.*))?$/.exec(line) ?? [];
     if (!serial) continue;
     const stateTokens: string[] = [];
     const props: Record<string, string> = {};
-    for (const token of tokens.slice(1)) {
+    for (const token of rest.split(/\s+/).filter(Boolean)) {
       const m = /^([A-Za-z_]+):(\S+)$/.exec(token);
       if (m) {
         props[m[1]!] = m[2]!;
@@ -81,13 +81,18 @@ export function parseBounds(bounds: string): { x: number; y: number; width: numb
 
 function parseAttributes(tag: string): Record<string, string> {
   const attrs: Record<string, string> = {};
-  // Linear scan (name="value"), no backtracking regex over long tags.
+  // Linear scan, no backtracking regex over long tags. Android writes name='value' when the value contains a ".
   const nameChar = (c: string): boolean => /[\w:.-]/.test(c);
   let from = 0;
   for (;;) {
-    const eq = tag.indexOf('="', from);
+    const eq = tag.indexOf('=', from);
     if (eq < 0) break;
-    const close = tag.indexOf('"', eq + 2);
+    const quote = tag[eq + 1];
+    if (quote !== '"' && quote !== "'") {
+      from = eq + 1;
+      continue;
+    }
+    const close = tag.indexOf(quote, eq + 2);
     if (close < 0) break;
     let start = eq;
     while (start > 0 && nameChar(tag[start - 1]!)) start--;

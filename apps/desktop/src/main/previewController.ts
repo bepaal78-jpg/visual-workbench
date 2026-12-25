@@ -7,6 +7,7 @@ import type { CaptureResult, DomInspectContext, InspectResult, InteractPayload, 
 import { BUILTIN_DESKTOP_PRESETS, BUILTIN_MOBILE_PRESETS } from '@visual-workbench/core';
 import { computeSafeArea } from '@visual-workbench/mobile-bridge';
 import type { ActionResult } from '../preload/api.js';
+import { FIND_TARGET_FN, findPhoneTarget, type TargetLookup } from './pageTarget.js';
 import { parseUiAutomatorXml, pngSize, type AdbClientContract } from './adbCli.js';
 import type { StateStore } from './stateStore.js';
 import { AI_DRAW_FN, AI_HIDE_SCRIPT, AI_POINTER_FN, AI_SHOW_SCRIPT, AI_WATCH_FN, type AiDrawPayload, type AiPointerPayload } from './aiOverlay.js';
@@ -422,6 +423,11 @@ export class PreviewController {
         media: 'screen',
         features: [{ name: 'prefers-color-scheme', value: config.darkModePreview ? 'dark' : 'light' }],
       });
+      // Webviews are transparent: a page without its own background would show black text on our black
+      // stage. Same canvas as Chrome instead: white, or near-black for pages in a dark color-scheme.
+      const dark = await withTimeout(wc.executeJavaScript(DARK_CANVAS_SCRIPT, false), 1000, 'color-scheme').catch(() => false);
+      const c = dark === true ? 18 : 255;
+      await wc.debugger.sendCommand('Emulation.setDefaultBackgroundColorOverride', { color: { r: c, g: c, b: c, a: 1 } });
     } catch {
       /* debugger attach can fail during navigation or about:blank; non-fatal */
     }
@@ -741,7 +747,9 @@ export class PreviewController {
     }
 
     const serial = this.useAdb(surface);
-    if (serial) return this.interactAdb(serial, payload);
+    if (serial) {
+      return this.interactAdb(serial, payload).catch((err: unknown) => ({ ok: false, detail: err instanceof Error ? err.message : String(err) }));
+    }
 
     if (action === 'rotate') {
       const next = store.getConfig().mobileOrientation === 'portrait' ? 'landscape' : 'portrait';
@@ -758,7 +766,14 @@ export class PreviewController {
 
     const wc = this.findWebContents(surface);
     if (!wc) return { ok: false, detail: `Keine ${surface}-Vorschau aktiv` };
-    const point = await this.toCssPoint(wc, payload.x, payload.y);
+    let point = await this.toCssPoint(wc, payload.x, payload.y);
+    let found = '';
+    if (payload.target) {
+      const hit = await this.findInPage(wc, payload.target);
+      if ('error' in hit) return { ok: false, detail: hit.error };
+      point = { x: hit.x, y: hit.y };
+      found = hit.label;
+    }
     if (opts.ai) {
       const end = action === 'swipe' ? await this.toCssPoint(wc, payload.endX, payload.endY) : null;
       const text = payload.text ?? '';
@@ -788,21 +803,18 @@ export class PreviewController {
 
     switch (action) {
       case 'click': {
-        if (!point) return { ok: false, detail: 'x/y fehlen' };
+        if (!point) return { ok: false, detail: 'target oder x/y fehlen' };
         wc.focus();
-        wc.sendInputEvent({ type: 'mouseMove', x: point.x, y: point.y });
-        wc.sendInputEvent({ type: 'mouseDown', x: point.x, y: point.y, button: 'left', clickCount: 1 });
-        wc.sendInputEvent({ type: 'mouseUp', x: point.x, y: point.y, button: 'left', clickCount: 1 });
+        await this.clickAt(wc, point);
         const target = await wc
           .executeJavaScript(`(()=>{const e=document.elementFromPoint(${point.x},${point.y});return e?e.tagName.toLowerCase()+(e.id?'#'+e.id:''):null})()`, false)
           .catch(() => null);
-        return { ok: true, detail: `Klick bei ${point.x},${point.y}${target ? ` auf ${target}` : ''}` };
+        return { ok: true, detail: `Klick bei ${point.x},${point.y}${found ? ` auf ${found}` : target ? ` auf ${target}` : ''}` };
       }
       case 'type': {
         if (payload.text == null) return { ok: false, detail: 'text fehlt' };
         if (point) {
-          wc.sendInputEvent({ type: 'mouseDown', x: point.x, y: point.y, button: 'left', clickCount: 1 });
-          wc.sendInputEvent({ type: 'mouseUp', x: point.x, y: point.y, button: 'left', clickCount: 1 });
+          await this.clickAt(wc, point);
         }
         wc.focus();
         await wc.insertText(payload.text);
@@ -844,8 +856,13 @@ export class PreviewController {
       if (isNormalized(v)) return Math.round(v * ((axis === 'x' ? device?.screenWidth : device?.screenHeight) ?? 1080));
       return Math.round(v);
     };
-    const x = toPx(payload.x, 'x');
-    const y = toPx(payload.y, 'y');
+    let x = toPx(payload.x, 'x');
+    let y = toPx(payload.y, 'y');
+    if (payload.target) {
+      const hit = await this.findOnPhone(serial, payload.target);
+      if ('error' in hit) return { ok: false, detail: hit.error };
+      ({ x, y } = hit);
+    }
     switch (payload.action) {
       case 'click':
         if (x == null || y == null) return { ok: false, detail: 'x/y fehlen' };
@@ -891,6 +908,50 @@ export class PreviewController {
   }
 
   /** Accepts CSS pixels, or normalized 0..1 fractions of the viewport. */
+  /** Real mouse click at page coordinates. A phone page without (or wider than) its viewport is shown zoomed out: input needs view pixels. */
+  private async clickAt(wc: WebContents, point: { x: number; y: number }): Promise<void> {
+    const vv = (await withTimeout(wc.executeJavaScript('(()=>{const v=window.visualViewport;return v?[v.scale,v.offsetLeft,v.offsetTop]:[1,0,0]})()', false), 1000, 'viewport scale').catch(
+      () => [1, 0, 0],
+    )) as [number, number, number];
+    const scale = Number.isFinite(vv[0]) && vv[0] > 0 ? vv[0] : 1;
+    const x = Math.round((point.x - vv[1]) * scale);
+    const y = Math.round((point.y - vv[2]) * scale);
+    wc.sendInputEvent({ type: 'mouseMove', x, y });
+    wc.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
+    wc.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+  }
+
+  /** Until the shown pages finished loading and painted the last change (the dev server reports earlier than that). */
+  async settled(timeoutMs = 3000): Promise<void> {
+    const until = Date.now() + timeoutMs;
+    await new Promise((r) => setTimeout(r, 150));
+    while (Date.now() < until && this.aliveWebviews().some((t) => t.wc.isLoading())) await new Promise((r) => setTimeout(r, 50));
+  }
+
+  private async findInPage(wc: WebContents, target: string): Promise<TargetLookup> {
+    return (await withTimeout(wc.executeJavaScript(`(${FIND_TARGET_FN.toString()})(${JSON.stringify(target)})`, false), 3000, 'find target').catch((err: unknown) => ({
+      error: `Element nicht auffindbar: ${err instanceof Error ? err.message : String(err)}`,
+    }))) as TargetLookup;
+  }
+
+  private async findOnPhone(serial: string, target: string): Promise<TargetLookup> {
+    const elements = parseUiAutomatorXml(await this.deps.adb.dumpUiTree(serial));
+    // The root node spans the screen in its current rotation, unlike the stored device size.
+    const width = Math.max(1, ...elements.map((e) => (e.boundingBox ? e.boundingBox.x + e.boundingBox.width : 0)));
+    const height = Math.max(1, ...elements.map((e) => (e.boundingBox ? e.boundingBox.y + e.boundingBox.height : 0)));
+    return findPhoneTarget(elements, target, { width, height });
+  }
+
+  /** Region of an element (CSS selector or visible text), normalized to the view. */
+  async locate(surface: SurfaceType, target: string): Promise<NormalizedRect> {
+    const serial = this.useAdb(surface);
+    const wc = serial ? null : this.findWebContents(surface);
+    if (!serial && !wc) throw new Error(`Keine ${surface === 'desktop' ? 'Desktop' : 'Handy'}-Vorschau aktiv`);
+    const hit = serial ? await this.findOnPhone(serial, target) : await this.findInPage(wc!, target);
+    if ('error' in hit) throw new Error(hit.error);
+    return hit.rect;
+  }
+
   private async toCssPoint(wc: WebContents, x?: number, y?: number): Promise<{ x: number; y: number } | null> {
     if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return null;
     if (isNormalized(x) || isNormalized(y)) {
@@ -1015,7 +1076,6 @@ function normalizeKey(code: string): string {
 // They must be self-contained (no closures over module scope).
 // ---------------------------------------------------------------------------
 
-/* eslint-disable */
 function ANNOTATION_OVERLAY_FN(items: Array<{ id: string; rect: { x: number; y: number; width: number; height: number }; ai: boolean }>): Promise<boolean> {
   const old = document.getElementById('__t3wb_overlay');
   if (old) old.remove();
@@ -1047,6 +1107,9 @@ function ANNOTATION_OVERLAY_FN(items: Array<{ id: string; rect: { x: number; y: 
 }
 
 const REMOVE_OVERLAY_SCRIPT = `(()=>{const o=document.getElementById('__t3wb_overlay');if(o)o.remove();return true})()`;
+
+const DARK_CANVAS_SCRIPT =
+  "(()=>{const s=getComputedStyle(document.documentElement).colorScheme;return /dark/.test(s)&&(!/light/.test(s)||matchMedia('(prefers-color-scheme: dark)').matches)})()";
 
 function SCROLL_FN(x: number, y: number, dx: number, dy: number): string {
   let el: Element | null = x >= 0 && y >= 0 ? document.elementFromPoint(x, y) : null;
@@ -1172,7 +1235,6 @@ function INSPECT_FN(limit: number): { elements: unknown[]; pageErrors: string[] 
   }
   return { elements: out, pageErrors };
 }
-/* eslint-enable */
 
 // ---------------------------------------------------------------------------
 // Windows native window capture (PowerShell + PrintWindow, no extra deps).

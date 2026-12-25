@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Bot, EyeOff, ListTodo, Send, Settings, Terminal } from 'lucide-react';
 import { ANNOTATION_KIND_META, isTerminalChatTool } from '@visual-workbench/core';
-import { useWorkbenchState, type BottomTab } from '../state/WorkbenchContext';
+import { useWorkbenchLogs, useWorkbenchState, type BottomTab } from '../state/WorkbenchContext';
 import { useElementSize } from '../hooks/useElementSize';
 import { cn, DEV_STATUS_TONE } from '../lib/format';
 import { IconButton, StatusDot } from './ui';
@@ -25,7 +25,8 @@ const SHORT_LABEL_WIDTH = 460;
 
 export function BottomWorkspacePanel({ onCollapse, onExpandRequest }: BottomWorkspacePanelProps) {
   const hideKeys = useHotkeyLabel('toggleBottomPanel');
-  const { state, logs, bottomTab, setBottomTab } = useWorkbenchState();
+  const { state, bottomTab, setBottomTab } = useWorkbenchState();
+  const logs = useWorkbenchLogs();
   const [sizeRef, size] = useElementSize<HTMLElement>();
   const openCount = state.annotations.filter((a) => a.status !== 'resolved').length;
   const errorCount = logs.filter((l) => l.isError).length + (state.devServer.errorMessage ? 1 : 0);

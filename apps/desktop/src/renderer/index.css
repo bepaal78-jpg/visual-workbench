@@ -233,7 +233,7 @@
 
   /* T3 Code `dialog-glass` / `dialog-backdrop` utilities (dark variant) */
   .wb-dialog-glass {
-    background-color: color-mix(in srgb, var(--color-canvas) 80%, transparent);
+    background-color: color-mix(in srgb, var(--color-canvas) 94%, transparent);
     backdrop-filter: blur(16px) saturate(1.08);
     border: 1px solid rgb(255 255 255 / 0.08);
     box-shadow:
@@ -477,4 +477,16 @@ input[type='range']::-webkit-slider-thumb {
 }
 input[type='range']:focus-visible::-webkit-slider-thumb {
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-accent) 65%, transparent);
+}
+
+/* System setting "reduce motion": state changes stay, movement goes. Spinners keep turning (they carry meaning). */
+@media (prefers-reduced-motion: reduce) {
+  *:not(.animate-spin),
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

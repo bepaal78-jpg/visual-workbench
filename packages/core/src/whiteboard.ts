@@ -27,7 +27,6 @@ export type WbColor = 'gray' | 'blue' | 'green' | 'yellow' | 'orange' | 'red' | 
 export type WbAuthor = 'user' | 'ai';
 export type WbRoute = 'elbow' | 'curve' | 'straight';
 export type WbBoardSlot = 'collab' | 'ai';
-export const WB_BOARD_SLOTS: readonly WbBoardSlot[] = ['collab', 'ai'];
 export const WB_ROUTES: readonly WbRoute[] = ['elbow', 'curve', 'straight'];
 
 export function normalizeBoardSlot(raw: unknown): WbBoardSlot {

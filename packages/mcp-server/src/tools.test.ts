@@ -288,6 +288,15 @@ describe('workbench MCP tools against a mock RPC server', () => {
     assert.equal(JSON.parse(textOf(r)).detail, 'did click');
   });
 
+  it('interact_desktop accepts a target instead of coordinates', async () => {
+    const r = await call('workbench_interact_desktop', { action: 'click', target: 'Speichern' });
+    assert.equal(r.isError, undefined);
+    assert.deepEqual(requests[0]!.body, { surface: 'desktop', action: 'click', target: 'Speichern' });
+    const none = await call('workbench_add_ai_annotation', { surface: 'desktop', comment: 'x' });
+    assert.equal(none.isError, true);
+    assert.match(textOf(none), /target/);
+  });
+
   it('interact_mobile supports swipe/keyevent/rotate/switch_device', async () => {
     assert.equal((await call('workbench_interact_mobile', { action: 'swipe', x: 1, y: 2, endX: 3, endY: 4 })).isError, undefined);
     assert.deepEqual(requests[0]!.body, { surface: 'mobile', action: 'swipe', x: 1, y: 2, endX: 3, endY: 4 });
@@ -405,6 +414,53 @@ describe('WorkbenchRpcClient', () => {
     assert.equal(r.isError, true);
     assert.match(r.content[0]!.text!, /not running/);
     await c.close();
+  });
+
+  /** fetch stub: every entry answers one call (Error = connection failure with that code). */
+  const scripted = (answers: Array<unknown>) => {
+    const calls: Array<{ path: string; body: Record<string, unknown> | null }> = [];
+    const rpc = new WorkbenchRpcClient({
+      baseUrl: 'http://wb.test',
+      token: 'x',
+      fetch: async (input, init) => {
+        calls.push({ path: new URL(input).pathname, body: init?.body ? JSON.parse(init.body as string) : null });
+        const a = answers.length > 1 ? answers.shift() : answers[0];
+        if (typeof a === 'string') throw Object.assign(new TypeError('fetch failed'), { cause: { code: a } });
+        return new Response(JSON.stringify(a));
+      },
+    });
+    return { rpc, calls };
+  };
+
+  it('ensureDev waits in short calls, restarts only once and survives a dropped tunnel', async () => {
+    const starting = { ok: false, project: '/p', status: 'starting', url: null, waitedMs: 1, detail: 'Nach 45 s noch nicht bereit' };
+    const { rpc, calls } = scripted([starting, 'ECONNREFUSED', { ...starting, ok: true, status: 'running', url: 'http://localhost:1/' }]);
+    const r = await rpc.ensureDev({ project: '/p', restart: true });
+    assert.equal(r.ok, true);
+    assert.deepEqual(calls.map((c) => c.body?.['restart']), [true, undefined, undefined]);
+    assert.ok(calls.every((c) => Number(c.body?.['timeoutMs']) <= 45_000));
+  });
+
+  it('a slow answer is "busy", not "not running"', async () => {
+    const { rpc } = scripted(['UND_ERR_HEADERS_TIMEOUT']);
+    await assert.rejects(rpc.ensureDev({ project: '/p' }), (e: Error & { notRunning?: boolean }) => {
+      assert.match(e.message, /still busy/);
+      assert.equal(e.notRunning, false);
+      return true;
+    });
+  });
+
+  it('never repeats a cut-off action that may already have happened', async () => {
+    const { rpc, calls } = scripted(['ECONNRESET']);
+    await assert.rejects(rpc.interact({ surface: 'desktop', action: 'click', x: 1, y: 1 }));
+    assert.equal(calls.length, 1);
+  });
+
+  it('installOnPhone starts the build and follows its status', async () => {
+    const { rpc, calls } = scripted([{ running: true, step: 'build', detail: '' }, { running: false, step: 'done', detail: '', ok: true }]);
+    assert.equal((await rpc.installOnPhone({})).ok, true);
+    assert.deepEqual(calls.map((c) => c.path), ['/phone/install', '/phone/status']);
+    assert.equal(calls[0]!.body?.['timeoutMs'], 0);
   });
 
   it('honours WORKBENCH_RPC_URL and strips trailing slashes', async () => {

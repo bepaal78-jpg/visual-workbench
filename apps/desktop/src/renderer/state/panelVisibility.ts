@@ -36,6 +36,21 @@ export function publishPanelVisibility(next: PanelVisibilitySnapshot | null): vo
   for (const l of listeners) l();
 }
 
+/** Shows a hidden panel; also works while the layout is still becoming active (whiteboard → preview). */
+export function showPanel(key: PanelKey): void {
+  if (snapshot.toggle) {
+    if (snapshot.hidden[key]) snapshot.toggle(key);
+    return;
+  }
+  const once = (): void => {
+    if (!snapshot.toggle) return;
+    listeners.delete(once);
+    if (snapshot.hidden[key]) snapshot.toggle(key);
+  };
+  listeners.add(once);
+  window.setTimeout(() => listeners.delete(once), 3000);
+}
+
 export function usePanelVisibility(): PanelVisibilitySnapshot {
   return useSyncExternalStore(
     (cb) => {

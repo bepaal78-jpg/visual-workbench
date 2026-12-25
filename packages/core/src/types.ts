@@ -139,6 +139,8 @@ export interface DevServerState {
   lastReloadAt: string | null;
   lastReloadDurationMs: number | null;
   errorMessage: string | null;
+  /** What the start is busy with (null/absent = starting the server itself). */
+  phase?: 'installing' | null;
 }
 
 export interface KnownProjectEntry {

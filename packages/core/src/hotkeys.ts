@@ -163,6 +163,7 @@ const SPECIAL_KEY_ALIASES: Record<string, string> = {
 const PUNCTUATION_SHIFT_EXEMPT = new Set(['?', '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '_', '+', '{', '}', '|', ':', '"', '<', '>', '~', '§', '°']);
 
 function canonicalKeyName(raw: string): string {
+  if (raw === ' ') return 'Space';
   const trimmed = raw.trim();
   if (!trimmed) return '';
   const lower = trimmed.toLowerCase();
@@ -338,4 +339,39 @@ export function findHotkeyConflicts(hotkeys: Record<WorkbenchHotkeyId, string>):
     if (ids.length > 1) conflicts[combo] = ids;
   }
   return conflicts;
+}
+
+/**
+ * Shortcuts that also work while an embedded page (preview) has keyboard focus. Left out on purpose:
+ * Ctrl+K and Ctrl+Enter, which the shown app may use itself.
+ */
+export const PREVIEW_FORWARDED_HOTKEYS: readonly WorkbenchHotkeyId[] = [
+  'toggleAnnotate',
+  'openSettings',
+  'toggleBottomPanel',
+  'reloadPreviews',
+  'focusChat',
+  'focusDesktop',
+  'focusMobile',
+  'toggleDarkPreview',
+];
+
+/** The Workbench shortcut behind a key press in an embedded page. Bare keys (M, ?) stay with the page. */
+export function forwardedHotkey(
+  e: HotkeyEventLike,
+  hotkeys: WorkbenchHotkeysConfig | undefined,
+  ids: readonly WorkbenchHotkeyId[],
+): { id: WorkbenchHotkeyId; combo: string } | null {
+  for (const id of ids) {
+    const combo = resolveHotkey(hotkeys, id);
+    if (combo && hasHotkeyModifier(combo) && matchesHotkey(e, combo)) return { id, combo };
+  }
+  return null;
+}
+
+/** Keyboard event fields for a combo, so a forwarded shortcut runs through the normal key handlers. */
+export function hotkeyToEventInit(combo: string): Required<Omit<HotkeyEventLike, 'code' | 'metaKey'>> | null {
+  const parsed = parseHotkeyString(combo);
+  if (!parsed) return null;
+  return { key: parsed.key === 'Space' ? ' ' : parsed.key, ctrlKey: parsed.ctrl, altKey: parsed.alt, shiftKey: parsed.shift };
 }

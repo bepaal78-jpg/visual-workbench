@@ -40,6 +40,8 @@ export interface InteractPayload {
     | 'switch_device'
     | 'keyevent'
     | 'swipe';
+  /** CSS selector or visible text (phone: resource id or text); replaces x/y. */
+  target?: string;
   x?: number;
   y?: number;
   endX?: number;
@@ -54,7 +56,10 @@ export interface InteractPayload {
 
 export interface AddAiAnnotationPayload {
   surface: SurfaceType;
-  rect: NormalizedRect;
+  /** Either the region or `target`. */
+  rect?: NormalizedRect;
+  /** CSS selector or visible text of the element to mark. */
+  target?: string;
   comment: string;
   routeOrActivity?: string;
   deviceLabel?: string;
@@ -158,8 +163,12 @@ export interface EnsureDevResult {
   url: string | null;
   waitedMs: number;
   detail?: string;
+  /** installing = missing packages are being installed right now. */
+  phase?: 'installing' | null;
   /** Last error lines of the dev server (only when not ok). */
   errors?: string[];
+  /** Last output lines (only when not ok and there are no error lines). */
+  log?: string[];
 }
 
 /** "Auf mein Handy laden": build → fetch APK → wait for phone → install + start. */
@@ -197,6 +206,8 @@ export interface GetErrorsResult {
   /** false = the Workbench shows another project right now. */
   matches: boolean;
   devStatus: string;
+  /** Why the dev server is not running (only when devStatus is "error"). */
+  devError?: string;
   errors: { source: 'server' | 'seite'; text: string; count: number; firstSeen: string; lastSeen: string }[];
   total: number;
 }

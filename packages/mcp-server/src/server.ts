@@ -60,7 +60,7 @@ export function validateInteraction(payload: InteractPayload): string | null {
   };
   switch (payload.action) {
     case 'click':
-      return need(['x', 'y']);
+      return payload.target ? null : need(['x', 'y']);
     case 'swipe':
       return need(['x', 'y', 'endX', 'endY']);
     case 'type':
@@ -90,7 +90,8 @@ export const WORKBENCH_INSTRUCTIONS = `The user works in Visual Workbench togeth
 - Done → workbench_update_annotation_status resolved + short note. Short replies in German.`;
 
 /** One concrete next step for a failed workbench_ensure_dev, so the AI needs no own diagnosis. */
-export function ensureDevNext(detail: string, errors: string[]): string {
+export function ensureDevNext(detail: string, errors: string[], phase?: string | null): string {
+  if (phase === 'installing') return 'Missing packages are being installed automatically: keep editing, call workbench_ensure_dev again in a moment. Do not install or start anything yourself.';
   const all = `${detail}\n${errors.join('\n')}`;
   if (/anderes Projekt/i.test(all)) return 'Keep editing files; do not retry – the user looks at another chat. It starts when your chat is open.';
   if (/nicht gefunden|existiert nicht|Kein Projekt/i.test(all)) return 'Pass the absolute project folder (cwd) as project.';
@@ -218,9 +219,10 @@ export function createWorkbenchMcpServer(options: CreateWorkbenchMcpServerOption
     {
       title: 'Interact with desktop view',
       description:
-        'Click, type, scroll, navigate to a route, or change the test resolution (switch_device with desktopPresetId, e.g. "1280x720") in the desktop view.',
+        'Click, type, scroll (by target = selector or visible text, or by x/y), navigate to a route, or change the test resolution (switch_device with desktopPresetId, e.g. "1280x720") in the desktop view.',
       inputSchema: {
         action: z.enum(['click', 'type', 'scroll', 'navigate', 'switch_device']),
+        target: z.string().optional().describe('CSS selector or visible text of the element, e.g. "#save" or "Save" (click/type/scroll) – preferred over x/y, scrolls it into view'),
         x: z.number().optional().describe('Click X in CSS pixels'),
         y: z.number().optional().describe('Click Y in CSS pixels'),
         text: z.string().optional().describe('Text to type (action=type)'),
@@ -247,6 +249,7 @@ export function createWorkbenchMcpServer(options: CreateWorkbenchMcpServerOption
         'Tap (click), swipe, type, press Back/Home (keyevent), rotate the screen, scroll, navigate, or switch the device preset in the mobile view.',
       inputSchema: {
         action: z.enum(['click', 'swipe', 'type', 'keyevent', 'rotate', 'switch_device', 'scroll', 'navigate']),
+        target: z.string().optional().describe('Element to tap/type into instead of x/y: CSS selector or visible text; on a real phone resource id or text'),
         x: z.number().optional().describe('Tap / swipe start X'),
         y: z.number().optional().describe('Tap / swipe start Y'),
         endX: z.number().optional().describe('Swipe end X'),
@@ -303,7 +306,8 @@ export function createWorkbenchMcpServer(options: CreateWorkbenchMcpServerOption
         'Place an AI marker ([AI-n]) on the desktop or mobile view to flag a found problem or ask the user to check something. Returns the created annotation id.',
       inputSchema: {
         surface: z.enum(['desktop', 'mobile']),
-        rect: rectSchema.describe('Marked region, normalized to the view (0..1)'),
+        target: z.string().min(1).optional().describe('CSS selector or visible text of the element to mark (easier than rect)'),
+        rect: rectSchema.optional().describe('Marked region, normalized to the view (0..1); only without target'),
         comment: z.string().min(1).describe('What is wrong / what should be checked'),
         routeOrActivity: z.string().optional(),
         deviceLabel: z.string().optional(),
@@ -311,6 +315,7 @@ export function createWorkbenchMcpServer(options: CreateWorkbenchMcpServerOption
     },
     (args) =>
       guarded(async () => {
+        if (!args.target && !args.rect) return fail('Needs target (selector or visible text) or rect.');
         const annotation = await rpc.addAiAnnotation(stripUndefined(args) as Parameters<WorkbenchRpcApi['addAiAnnotation']>[0]);
         return ok(json({ id: annotation.id, annotation: slimAnnotation(annotation) }));
       }),
@@ -409,7 +414,7 @@ export function createWorkbenchMcpServer(options: CreateWorkbenchMcpServerOption
         if (!rpc.ensureDev) return fail('This Workbench version cannot start the dev server – update the Workbench.');
         const r = await rpc.ensureDev(stripUndefined({ project, restart, timeoutMs }));
         if (r.ok) return ok(json({ ok: true, url: r.url, waitedMs: r.waitedMs }));
-        return fail(JSON.stringify({ ...r, next: ensureDevNext(r.detail ?? '', r.errors ?? []) }));
+        return fail(JSON.stringify({ ...r, next: ensureDevNext(r.detail ?? '', r.errors ?? r.log ?? [], r.phase) }));
       }),
   );
 
@@ -452,8 +457,12 @@ export function createWorkbenchMcpServer(options: CreateWorkbenchMcpServerOption
         if (!rpc.getErrors) return fail('This Workbench version cannot report errors – update the Workbench.');
         const r = await rpc.getErrors(stripUndefined({ project, keep }));
         if (!r.matches) return ok(json({ matches: false, project: r.project, note: 'Workbench zeigt ein anderes Projekt' }));
-        if (!r.total) return ok(json({ errors: 0, devStatus: r.devStatus }));
-        return ok(json({ devStatus: r.devStatus, total: r.total, errors: r.errors.map((e) => `[${e.source}]${e.count > 1 ? ` ${e.count}x` : ''} ${e.text}`) }));
+        if (!r.total) {
+          // No error lines but no page either: not "clean".
+          if (r.devStatus === 'running' || r.devStatus === 'reloading') return ok(json({ errors: 0, devStatus: r.devStatus }));
+          return ok(json({ errors: 0, devStatus: r.devStatus, ...(r.devError ? { devError: r.devError } : {}), next: 'Dev server is not running, so nothing was checked: call workbench_ensure_dev({project}).' }));
+        }
+        return ok(json({ devStatus: r.devStatus, ...(r.devError ? { devError: r.devError } : {}), total: r.total, errors: r.errors.map((e) => `[${e.source}]${e.count > 1 ? ` ${e.count}x` : ''} ${e.text}`) }));
       }),
   );
 

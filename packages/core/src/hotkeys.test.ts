@@ -4,10 +4,13 @@ import {
   DEFAULT_WORKBENCH_HOTKEYS,
   findHotkeyConflicts,
   formatHotkeyParts,
+  forwardedHotkey,
   hasHotkeyModifier,
+  hotkeyToEventInit,
   keyboardEventToHotkey,
   matchesHotkey,
   normalizeHotkeyString,
+  PREVIEW_FORWARDED_HOTKEYS,
   resolveAllHotkeys,
   resolveHotkey,
 } from './hotkeys.js';
@@ -54,5 +57,22 @@ describe('hotkeys', () => {
     const resolved = resolveAllHotkeys({ toggleAnnotate: 'Ctrl+K' });
     const conflicts = findHotkeyConflicts(resolved);
     assert.deepEqual(conflicts['Ctrl+K'], ['toggleAnnotate', 'commandPalette']);
+  });
+
+  it('forwards shortcuts from embedded pages, also rebound ones, but never bare keys', () => {
+    const press = { key: 'j', ctrlKey: true };
+    assert.deepEqual(forwardedHotkey(press, undefined, ['toggleBottomPanel']), { id: 'toggleBottomPanel', combo: 'Ctrl+J' });
+    assert.equal(forwardedHotkey(press, { toggleBottomPanel: 'Ctrl+B' }, ['toggleBottomPanel']), null);
+    assert.equal(forwardedHotkey({ key: 'b', ctrlKey: true }, { toggleBottomPanel: 'Ctrl+B' }, ['toggleBottomPanel'])?.combo, 'Ctrl+B');
+    assert.equal(forwardedHotkey({ key: 'm' }, undefined, PREVIEW_FORWARDED_HOTKEYS), null);
+    assert.equal(forwardedHotkey({ key: 'k', ctrlKey: true }, undefined, PREVIEW_FORWARDED_HOTKEYS), null);
+    assert.equal(forwardedHotkey({ key: 'Enter', ctrlKey: true }, undefined, PREVIEW_FORWARDED_HOTKEYS), null);
+  });
+
+  it('turns every combo back into an event that matches it', () => {
+    for (const combo of [...Object.values(DEFAULT_WORKBENCH_HOTKEYS), 'Alt+Space', 'Ctrl++', 'F2', 'Ctrl+Shift+ArrowUp']) {
+      const init = hotkeyToEventInit(combo);
+      assert.ok(init && matchesHotkey(init, combo), combo);
+    }
   });
 });

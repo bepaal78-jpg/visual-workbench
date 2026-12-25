@@ -62,6 +62,7 @@ export const IPC_CHANNELS = {
   VERSIONS_VIEW_SET: 'workbench:versions:view-set',
   VERSIONS_VIEW_EVENT: 'workbench:versions:view-event',
   UI_CONTEXT_SET: 'workbench:ui:context-set',
+  UI_SHOW_SURFACE_EVENT: 'workbench:ui:show-surface-event',
   UPDATE_GET: 'workbench:update:get',
   UPDATE_EVENT: 'workbench:update:event',
   UPDATE_CHECK: 'workbench:update:check',

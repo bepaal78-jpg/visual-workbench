@@ -1,5 +1,5 @@
 import type { FrameworkKind, WaitForReloadResult } from '@visual-workbench/core';
-import { detectProject, detectProjectFramework } from './detect.js';
+import { detectProjectFramework } from './detect.js';
 import { DevServerManager, type DevServerManagerOptions } from './devServerManager.js';
 import { getFrameworkDefinition } from './frameworks.js';
 import type { AppAdapter, DevSession, MobileTarget, PreviewTarget, ReloadEvent, StartDevOptions } from './types.js';
@@ -87,11 +87,4 @@ export class FrameworkAppAdapter implements AppAdapter {
 
 export function createAppAdapter(framework: FrameworkKind, managerOptions?: DevServerManagerOptions): FrameworkAppAdapter {
   return new FrameworkAppAdapter(framework, new DevServerManager(managerOptions));
-}
-
-/** Detects the project and returns a matching adapter (falls back to the generic web adapter). */
-export async function resolveAppAdapter(projectPath: string, managerOptions?: DevServerManagerOptions): Promise<FrameworkAppAdapter> {
-  const detection = await detectProject(projectPath);
-  const framework = detection.framework === 'unknown' ? 'web-generic' : detection.framework;
-  return createAppAdapter(framework, managerOptions);
 }

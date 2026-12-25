@@ -12,8 +12,6 @@ import type {
   AnnotationStatus,
   CaptureResult,
   ChatMessage,
-  DesktopPreset,
-  DetectedAppTarget,
   DevServerLogEntry,
   DevServerState,
   DomInspectContext,
@@ -262,6 +260,8 @@ export interface WorkbenchApi {
   onVersionView(cb: (view: VersionView) => void): Unsubscribe;
   /** What the user sees in the main window (layout, hidden panels, mode) – for the AI. */
   reportUiContext(ctx: WorkbenchUiContext): Promise<void>;
+  /** The AI needs a preview that is hidden: show it. */
+  onShowSurface(cb: (surface: SurfaceType) => void): Unsubscribe;
   /** Self-update from the user's server (status for the header). */
   getUpdateState(): Promise<AppUpdateState>;
   onUpdateState(cb: (state: AppUpdateState) => void): Unsubscribe;

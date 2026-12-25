@@ -24,15 +24,6 @@ export function frameworkHasHmr(framework: string | undefined): boolean {
   return framework !== 'web-generic' && framework !== 'unknown' && framework !== 'native-windows';
 }
 
-/** Only force-reload after a completed AI edit when the framework has no HMR. */
-export function shouldForceReloadAfterEdit(
-  framework: string | undefined,
-  status: string,
-  foundInDom: boolean,
-): boolean {
-  return !frameworkHasHmr(framework) && status === 'completed' && !foundInDom;
-}
-
 /** Conservative check: recover at most once, only for a finished, truly empty local page. */
 export function shouldRecoverBlankPage(probe: BlankPageProbe): boolean {
   if (!probe.isLocalUrl || probe.isLoading) return false;

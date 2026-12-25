@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppWindow,
   ArrowLeft,
-  Crosshair,
   ExternalLink,
   Globe,
   EyeOff,
@@ -10,7 +9,6 @@ import {
   Maximize2,
   Minimize2,
   Monitor,
-  MousePointer2,
   Play,
   RotateCw,
   SlidersHorizontal,
@@ -27,7 +25,6 @@ import { DevServerGate, useDevServerGate } from './DevServerGate';
 import { PreviewFrame, type PreviewFrameHandle } from './PreviewFrame';
 import { VersionSwitcher } from './VersionSwitcher';
 import { AiActivityPill } from './AiActivity';
-import { DetachButton } from './DetachButton';
 import { OptionsMenu } from './OptionsMenu';
 import { SplitFrame, SplitSelect } from './SplitPreview';
 import { setVersionView, useVersionView } from '../state/versionView';
@@ -39,11 +36,8 @@ import {
   Button,
   EmptyState,
   IconButton,
-  PanelHeader,
   Segmented,
   Select,
-  Toolbar,
-  ToolbarDivider,
 } from './ui';
 
 type ZoomSetting = 'fit' | '0.5' | '0.75' | '1';
@@ -84,7 +78,6 @@ export function DesktopPreviewPanel({ zoomOverride, maximized, onToggleMaximize,
     run,
     updateConfig,
     interactionMode,
-    setInteractionMode,
     flashAnnotationId,
     focusAnnotation,
     setBottomTab,
@@ -357,7 +350,7 @@ export function DesktopPreviewPanel({ zoomOverride, maximized, onToggleMaximize,
           <OptionsMenu
             title="Zoom"
             icon={<SlidersHorizontal size={12} />}
-            label={ZOOM_OPTIONS.find((z) => z.value === zoom)?.label ?? 'Fit'}
+            label={`Zoom ${ZOOM_OPTIONS.find((z) => z.value === zoom)?.label ?? 'Fit'}`}
             showCount={false}
             items={ZOOM_OPTIONS.map((z) => ({
               id: `zoom-${z.value}`,

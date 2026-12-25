@@ -586,6 +586,3 @@ export const NODE_COLOR: Record<WbColor, { bg: string; border: string; ink: stri
   teal: { bg: 'rgb(45 212 191 / 0.13)', border: 'rgb(45 212 191 / 0.55)', ink: '#ccfbf1', note: '#143936' },
 };
 
-export function edgeLabelText(e: WbEdge): string {
-  return e.label ?? '';
-}

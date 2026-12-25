@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Bot, FileEdit, FilePen, FileSearch, Gauge, SquareTerminal, Wrench } from 'lucide-react';
 import { useAiActivity } from '../state/aiActivity';
-import type { ServiceStatusInfo } from '@visual-workbench/core';
+import { isUiFile, type ServiceStatusInfo } from '@visual-workbench/core';
 import type { AiActivityStepView, PerfSnapshot } from '../../preload/api';
 import { cn } from '../lib/format';
 import { Button } from './ui';
 
 /*
  * Where the AI works right now – fed by main/t3Activity.ts (T3's database, no tokens).
- * Pill: one line in the preview toolbar while a run is active.
+ * Pill: one line in the preview toolbar while the AI works on the UI (never for commands, tests, server code).
  * Tab: the run as a timeline of steps, edits with a small screenshot taken right after the change.
  */
 
@@ -20,14 +20,25 @@ const KIND_ICON: Record<AiActivityStepView['kind'], typeof Bot> = {
   tool: Wrench,
 };
 
+/** The pill stays this long after a UI edit, so quick edits don't make it flicker. */
+const PILL_AFTER_EDIT_MS = 20_000;
+
 export function AiActivityPill() {
   const { running, steps } = useAiActivity();
-  if (!running) return null;
-  const current = steps[0];
-  const Icon = current ? KIND_ICON[current.kind] : Bot;
+  const current = running ? steps.find((s) => (s.kind === 'edit' || s.kind === 'write') && isUiFile(s.file)) : undefined;
+  const until = !current ? 0 : current.status === 'running' ? Infinity : (Date.parse(current.at) || 0) + PILL_AFTER_EDIT_MS;
+  const [, rerender] = useState(0);
+  useEffect(() => {
+    const left = until - Date.now();
+    if (left <= 0 || !Number.isFinite(left)) return;
+    const timer = setTimeout(() => rerender((n) => n + 1), left + 50);
+    return () => clearTimeout(timer);
+  }, [until]);
+  if (!current || until <= Date.now()) return null;
+  const Icon = KIND_ICON[current.kind];
   return (
     <span
-      title={current?.file ?? current?.label ?? 'KI arbeitet'}
+      title={current.file ?? current.label}
       className="inline-flex h-6 max-w-[240px] shrink-0 items-center gap-1.5 rounded-full bg-[#7c3aed]/20 px-2 text-[11px] font-medium text-[#c4b5fd]"
     >
       <span className="relative flex size-2 shrink-0">
@@ -35,7 +46,7 @@ export function AiActivityPill() {
         <span className="relative inline-flex size-2 rounded-full bg-[#a78bfa]" />
       </span>
       <Icon size={12} className="shrink-0" />
-      <span className="truncate">{current ? current.label : 'KI arbeitet …'}</span>
+      <span className="truncate">{current.label}</span>
     </span>
   );
 }

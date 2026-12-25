@@ -72,14 +72,6 @@ export function parseBadgingPackage(output: string): string | null {
   return output.match(/^package: name='([^']+)'/m)?.[1] ?? null;
 }
 
-/** Package names from `pm list packages` output. */
-export function parsePackageList(output: string): string[] {
-  return output
-    .split(/\r?\n/)
-    .map((l) => l.trim().replace(/^package:/, ''))
-    .filter(Boolean);
-}
-
 /** host:port for `adb connect` / `adb pair` (IPv4, hostname or [IPv6]). */
 export function isAdbAddress(address: string): boolean {
   return /^(\[[0-9a-f:]+\]|[\w.-]+):\d{1,5}$/i.test(address.trim());
@@ -128,24 +120,49 @@ export function parseMdnsServices(output: string): MdnsService[] {
   return results;
 }
 
-/** Finds an `_adb-tls-pairing._tcp` service matching `expectedService`, else the first pairing service. */
+/** The pairing service with this name (QR: only the phone that scanned our code); without a name the first one. */
 export function pickPairingService(services: MdnsService[], expectedService?: string): MdnsService | null {
   const pairing = services.filter((s) => s.type.includes('_adb-tls-pairing._tcp'));
-  if (!pairing.length) return null;
-  if (expectedService) {
-    const exact = pairing.find((s) => s.name === expectedService || s.name.includes(expectedService));
-    if (exact) return exact;
-  }
-  return pairing[0]!;
+  if (expectedService) return pairing.find((s) => s.name.includes(expectedService)) ?? null;
+  return pairing[0] ?? null;
 }
 
-/** Finds an `_adb-tls-connect._tcp` service, preferring the same IP as the just-paired device. */
-export function pickConnectService(services: MdnsService[], preferredIp?: string | null): MdnsService | null {
+/** Finds an `_adb-tls-connect._tcp` service, preferring the given IP (`strict`: only that IP). */
+export function pickConnectService(services: MdnsService[], preferredIp?: string | null, strict = false): MdnsService | null {
   const connects = services.filter((s) => s.type.includes('_adb-tls-connect._tcp'));
   if (!connects.length) return null;
   if (preferredIp) {
     const sameIp = connects.find((s) => ipOfAdbAddress(s.address) === preferredIp);
     if (sameIp) return sameIp;
+    if (strict) return null;
   }
   return connects[0]!;
+}
+
+/** What `adb install` refused, in plain words (null = not an answer from the phone, e.g. a dropped connection). */
+export function installRefusal(message: string): string | null {
+  const reasons: [RegExp, string][] = [
+    [/UPDATE_INCOMPATIBLE|signatures do not match/i, 'Auf dem Handy ist eine anders signierte Version dieser App installiert – die einmal am Handy deinstallieren, dann nochmal drücken.'],
+    [/VERSION_DOWNGRADE/i, 'Auf dem Handy ist schon eine neuere Version dieser App – die einmal am Handy deinstallieren, dann nochmal drücken.'],
+    [/INSUFFICIENT_STORAGE/i, 'Auf dem Handy ist nicht genug Speicher frei.'],
+    [/NO_MATCHING_ABIS/i, 'Diese APK ist für einen anderen Prozessortyp gebaut – die APK für alle Geräte (oder arm64) bauen.'],
+    [/OLDER_SDK/i, 'Das Android auf dem Handy ist zu alt für diese App (minSdk).'],
+    [/NO_CERTIFICATES/i, 'Die APK ist nicht signiert – einen Debug-Build oder eine signierte APK verwenden.'],
+    [/USER_RESTRICTED|VERIFICATION_FAILURE|ABORTED|blocked/i, 'Das Handy hat die Installation blockiert – die Anfrage am Handy bestätigen. Bei Samsung: Einstellungen → Sicherheit → „Automatischer Blocker“ ausschalten.'],
+  ];
+  const known = reasons.find(([re]) => re.test(message))?.[1];
+  if (known) return known;
+  const code = message.match(/INSTALL_[A-Z_]+/)?.[0];
+  return code ? `Das Handy hat die App abgelehnt (${code}).` : null;
+}
+
+/** Why pairing or connecting over WLAN failed, in plain words (unknown messages stay as they are). */
+export function linkRefusal(message: string): string {
+  if (/wrong password|unable to start pairing|protocol fault|connection was dropped/i.test(message)) {
+    return 'Kopplung abgelehnt – am Handy „Gerät mit Kopplungscode koppeln“ neu öffnen und Adresse und Code von dort eingeben.';
+  }
+  if (/(cannot|failed to) connect to|timed out|\(100\d\d\)/i.test(message)) {
+    return 'Handy nicht erreichbar – gleiches WLAN? „Drahtloses Debugging“ am Handy öffnen und die Adresse von dort nehmen (der Port ändert sich).';
+  }
+  return message;
 }

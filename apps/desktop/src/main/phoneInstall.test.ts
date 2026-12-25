@@ -382,3 +382,41 @@ test('SCAN_PY + scanLocal detect a project with its own build script (package.js
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a phone that waits for "Allow" is named while waiting and when giving up', async () => {
+  const hint = 'Pixel: am Handy die USB-Debugging-Anfrage „Zulassen“ tippen.';
+  const w = world({ phoneAfter: 1e9, phoneHint: () => hint });
+  try {
+    const s = await w.installer.start({ waitMs: 60_000 });
+    assert.equal(s.ok, false);
+    assert.match(s.detail, /Zulassen/);
+    assert.ok(w.statuses.some((s) => s.step === 'wait' && s.detail.includes('Zulassen')));
+  } finally {
+    w.done();
+  }
+});
+
+test('the phone refuses the app: one attempt, clear reason; a dropped connection is tried again', async () => {
+  let tries = 0;
+  const refused = world({
+    install: async () => {
+      tries++;
+      throw new Error('Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]');
+    },
+  });
+  const dropped = world({
+    install: async () => {
+      if (++tries < 3) throw new Error("adb: device 'SER1' not found");
+    },
+  });
+  try {
+    const s = await refused.installer.start();
+    assert.equal(tries, 1);
+    assert.match(s.detail, /Speicher/);
+    assert.equal((await dropped.installer.start()).ok, true);
+    assert.equal(tries, 3);
+  } finally {
+    refused.done();
+    dropped.done();
+  }
+});

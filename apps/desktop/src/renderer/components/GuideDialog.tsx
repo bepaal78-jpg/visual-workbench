@@ -65,7 +65,7 @@ const TOPICS: GuideTopic[] = [
       de: 'Visual Workbench zeigt deinen Coding-Agent, eine Live-Desktop-Vorschau und eine Live-Handy-Vorschau nebeneinander. Du zeigst auf das, was nicht passt, und der Agent behebt es.',
     },
     points: [
-      { en: 'Top bar: project switcher, dev server, Workbench / Whiteboard tabs, this guide (?) and settings.', de: 'Kopfleiste: Projektwahl, Dev-Server, Tabs Workbench / Whiteboard, diese Anleitung (?) und Einstellungen.' },
+      { en: 'Top bar: project switcher, dev server, Preview / Whiteboard tabs, this guide (?) and settings.', de: 'Kopfleiste: Projektwahl, Dev-Server, Tabs Vorschau / Whiteboard, diese Anleitung (?) und Einstellungen.' },
       { en: 'Left: the chat column with your agent.', de: 'Links: die Chat-Spalte mit deinem Agent.' },
       { en: 'Center and right: desktop and phone preview.', de: 'Mitte und rechts: Desktop- und Handy-Vorschau.' },
       { en: 'Bottom bar: comments & queue, dev-server log, AI steps (Ctrl+J).', de: 'Untere Leiste: Kommentare & Queue, Dev-Server-Log, KI-Schritte (Strg+J).' },

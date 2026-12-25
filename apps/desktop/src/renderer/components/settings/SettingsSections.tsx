@@ -10,7 +10,6 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
-  Smartphone,
   Trash2,
   X,
   type LucideProps,

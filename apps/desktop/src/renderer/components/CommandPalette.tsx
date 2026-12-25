@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { BookOpen, FolderPlus, Keyboard, Pin, Search, Settings } from 'lucide-react';
 import { formatHotkeyParts, resolveAllHotkeys, translateText, type KnownProjectEntry } from '@visual-workbench/core';
 import { useWorkbenchState } from '../state/WorkbenchContext';
 import { usePersistentState } from '../hooks/usePersistentState';
-import { cn } from '../lib/format';
-import { Kbd, NoProjectIcon, ProjectMonogram } from './ui';
+import { cn, normPath } from '../lib/format';
+import { Kbd, NoProjectIcon, ProjectMonogram, useDialogFocus } from './ui';
 
 /*
  * Command palette modelled on T3 Code's `ui/command.tsx` + `CommandPalette`
@@ -18,6 +18,8 @@ type Row =
   | { kind: 'project'; entry: KnownProjectEntry; shortcut: number | null }
   | { kind: 'action'; id: 'add' | 'settings' | 'shortcuts' | 'guide'; label: string; icon: ReactNode; keys?: string[] };
 
+const NO_PROJECTS: KnownProjectEntry[] = [];
+
 const SOURCE_LABEL: Record<KnownProjectEntry['source'], string> = {
   't3-code': 'Chat',
   recent: 'Zuletzt',
@@ -25,13 +27,11 @@ const SOURCE_LABEL: Record<KnownProjectEntry['source'], string> = {
 };
 
 export function CommandPalette({
-  open,
   onClose,
   onShowShortcuts,
   onShowGuide,
   onOpenSettings,
 }: {
-  open: boolean;
   onClose: () => void;
   onShowShortcuts: () => void;
   onShowGuide?: () => void;
@@ -41,11 +41,13 @@ export function CommandPalette({
   const [pinned] = usePersistentState<string[]>('pinnedProjects', []);
   const [query, setQuery] = useState('');
   const [highlight, setHighlight] = useState(0);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const listId = useId();
+  useDialogFocus(dialogRef);
   const listRef = useRef<HTMLDivElement | null>(null);
 
-  const projects = state.knownProjects ?? [];
-  const activeNorm = state.config.projectPath.toLowerCase();
+  const projects = state.knownProjects ?? NO_PROJECTS;
+  const activeNorm = normPath(state.config.projectPath);
 
   const hotkeys = useMemo(() => resolveAllHotkeys(state.config.hotkeys), [state.config.hotkeys]);
 
@@ -80,24 +82,18 @@ export function CommandPalette({
       },
       ...(onShowGuide ? [{ kind: 'action' as const, id: 'guide' as const, label: 'Anleitung öffnen', icon: <BookOpen /> }] : []),
     ];
-    const filteredActions = q ? actions.filter(
+    const filteredActions = q
+      ? actions.filter(
           (a) =>
             a.kind === 'action' &&
             (a.label.toLowerCase().includes(q) || translateText(a.label, 'en').toLowerCase().includes(q)),
-        ) : actions;
+        )
+      : actions;
     return [...matches.map((m) => ({ kind: 'project' as const, ...m })), ...filteredActions];
   }, [projects, pinned, query, hotkeys, onShowGuide]);
 
   const shortcutRef = useRef(rows);
   shortcutRef.current = rows;
-
-  useEffect(() => {
-    if (!open) return;
-    setQuery('');
-    setHighlight(0);
-    const t = window.setTimeout(() => inputRef.current?.focus(), 0);
-    return () => window.clearTimeout(t);
-  }, [open]);
 
   useEffect(() => {
     setHighlight((h) => Math.min(h, Math.max(0, rows.length - 1)));
@@ -121,7 +117,6 @@ export function CommandPalette({
 
   // Capture phase so Strg+1..3 (panel focus) does not also fire while the palette is open.
   useEffect(() => {
-    if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -138,9 +133,7 @@ export function CommandPalette({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [open, onClose]);
-
-  if (!open) return null;
+  }, [onClose]);
 
   const projectRows = rows.filter((r) => r.kind === 'project');
   const actionRows = rows.filter((r) => r.kind === 'action');
@@ -149,6 +142,10 @@ export function CommandPalette({
     const index = rows.indexOf(row);
     const isHighlighted = index === highlight;
     const common = {
+      id: `${listId}-${index}`,
+      role: 'option',
+      'aria-selected': isHighlighted,
+      tabIndex: -1,
       'data-index': index,
       onMouseMove: () => setHighlight(index),
       onClick: () => activate(row),
@@ -173,17 +170,17 @@ export function CommandPalette({
       );
     }
     const { entry, shortcut } = row;
-    const isActive = entry.path.toLowerCase() === activeNorm;
+    const isActive = normPath(entry.path) === activeNorm;
     const isPinned = entry.t3Kind
       ? Boolean(entry.t3Pinned)
       : pinned.some((p) => p.toLowerCase() === entry.path.toLowerCase());
     const sourceLabel = entry.remoteLabel
       ? `Chat · ${entry.remoteLabel}`
       : entry.t3Kind
-      ? entry.t3Kind === 'tracked'
-        ? `Chat · in ${entry.t3ParentTitle ?? 'Projekt'}`
-        : 'Chat'
-      : SOURCE_LABEL[entry.source];
+        ? entry.t3Kind === 'tracked'
+          ? `Chat · in ${entry.t3ParentTitle ?? 'Projekt'}`
+          : 'Chat'
+        : SOURCE_LABEL[entry.source];
     return (
       <button key={entry.id + entry.path} type="button" title={entry.path} {...common}>
         {entry.t3Kind === 'scratch' ? (
@@ -194,12 +191,12 @@ export function CommandPalette({
           <ProjectMonogram title={entry.title} />
         )}
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate">{entry.title}</span>
+          <span className="truncate" data-no-i18n>{entry.title}</span>
           <span className="flex min-w-0 items-center gap-1 text-xs text-muted/70">
             {isActive && <span className="shrink-0 text-accent">Aktuell ·</span>}
             <span className="shrink-0">{sourceLabel}</span>
             <span className="shrink-0">·</span>
-            <span className="truncate">{entry.path}</span>
+            <span className="truncate" data-no-i18n>{entry.path}</span>
           </span>
         </span>
         {isPinned && <Pin className="size-3 shrink-0 text-muted/70" />}
@@ -217,16 +214,23 @@ export function CommandPalette({
     <div className="wb-dialog-backdrop fixed inset-0 z-[2000] animate-wb-fade-in" onMouseDown={onClose}>
       <div className="flex h-full justify-center px-4 pt-[max(10vh,calc(25vh-6rem))]">
         <div
+          ref={dialogRef}
+          tabIndex={-1}
           role="dialog"
           aria-modal="true"
           aria-label="Befehlspalette"
           onMouseDown={(e) => e.stopPropagation()}
-          className="wb-dialog-glass flex h-fit max-h-[26.25rem] w-full max-w-xl animate-wb-fade-in flex-col rounded-2xl"
+          className="wb-dialog-glass outline-none flex h-fit max-h-[26.25rem] w-full max-w-xl animate-wb-fade-in flex-col rounded-2xl"
         >
           <div className="relative flex items-center px-2 pt-2">
             <Search className="pointer-events-none absolute left-5 size-4 text-muted/70" />
             <input
-              ref={inputRef}
+              autoFocus
+              role="combobox"
+              aria-expanded
+              aria-controls={listId}
+              aria-activedescendant={rows.length > 0 ? `${listId}-${highlight}` : undefined}
+              aria-label="Projekte und Befehle durchsuchen"
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value);
@@ -251,7 +255,7 @@ export function CommandPalette({
               className="h-10 w-full bg-transparent ps-9 pe-2 text-base text-fg outline-none placeholder:text-muted/70"
             />
           </div>
-          <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto p-2">
+          <div ref={listRef} id={listId} role="listbox" aria-label="Projekte und Befehle" className="min-h-0 flex-1 overflow-y-auto p-2">
             {rows.length === 0 && <div className="py-10 text-center text-sm text-muted">Keine Treffer.</div>}
             {projectRows.length > 0 && (
               <div>

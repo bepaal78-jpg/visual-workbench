@@ -99,7 +99,7 @@ function initialDevServer(): DevServerState {
 function readJsonFile<T>(file: string): T | null {
   try {
     if (!existsSync(file)) return null;
-    return JSON.parse(readFileSync(file, 'utf8').replace(/^﻿/, '')) as T;
+    return JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) as T;
   } catch {
     return null;
   }

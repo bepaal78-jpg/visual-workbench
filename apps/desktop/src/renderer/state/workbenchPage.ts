@@ -55,10 +55,6 @@ export function setWhiteboardSlot(next: WbBoardSlot): void {
   emit();
 }
 
-export function getWorkbenchPage(): WorkbenchPage {
-  return page;
-}
-
 export function noteWhiteboardAiChange(reveal: string[] | null, slot: WbBoardSlot = 'collab'): void {
   if (reveal?.length) {
     pendingReveal = reveal;

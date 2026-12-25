@@ -19,6 +19,8 @@ export interface RemoteRun {
 export interface RemoteActivityTick {
   runs: RemoteRun[];
   items: Record<string, unknown>[];
+  /** Server time (ms) when the tick was written – lets the client correct a clock difference. */
+  now?: number;
 }
 
 export const REMOTE_ACTIVITY_PY = String.raw`
@@ -47,11 +49,40 @@ ITEMS = """SELECT turn_item_id AS id, type, status, updated_at AS updatedAt,
     CASE WHEN type = 'dynamic_tool' THEN substr(coalesce(json_extract(payload_json, '$.input.new_string'), json_extract(payload_json, '$.input.Replacement'),
          json_extract(payload_json, '$.input.Content'), json_extract(payload_json, '$.input.content')), 1, 6000) END AS added
   FROM orchestration_v2_projection_turn_items
- WHERE run_id = ? AND updated_at > ? AND type IN ('file_change', 'dynamic_tool', 'command_execution')
+ WHERE run_id = ? AND updated_at >= ? AND type IN ('file_change', 'dynamic_tool', 'command_execution')
  ORDER BY ordinal"""
+# seen: newest updated_at per run; sent: last reported version per item; meta: run -> (thread, foreign);
+# touched: runs from an unrelated folder that edited this project; ending: ended runs still being read.
 seen = {}
+sent = {}
+meta = {}
+touched = set()
+ending = {}
 last = None
 beat = time.time()
+def read(db, run_id, items):
+    tid, foreign = meta[run_id]
+    since = seen.get(run_id)
+    if since is None:
+        since = time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(time.time() - 30)) if foreign else ''
+    cur = db.execute(ITEMS, (run_id, since))
+    cols = [c[0] for c in cur.description]
+    for row in cur.fetchall():
+        d = dict(zip(cols, row))
+        if (d['updatedAt'] or '') > since:
+            since = d['updatedAt']
+        ver = (d['updatedAt'], d['status'], len(d['diff'] or d['added'] or ''))
+        if sent.get(d['id']) == ver:
+            continue
+        sent[d['id']] = ver
+        if foreign:
+            if not inside(str(d['fileName'] or d['filePath'] or ''), root):
+                continue
+            touched.add(run_id)
+        d['runId'] = run_id
+        d['threadId'] = tid
+        items.append(d)
+    seen[run_id] = since
 def emit(obj):
     sys.stdout.write(json.dumps(obj) + '\n')
     sys.stdout.flush()
@@ -61,34 +92,35 @@ while True:
         while True:
             runs = []
             items = []
+            live = set()
             for run_id, tid, wroot in db.execute(RUNS).fetchall():
                 wroot = (wroot or '').rstrip('/')
                 ours = bool(wroot) and inside(wroot, root)
-                if not ours and not (wroot and inside(root, wroot)):
+                foreign = not ours and not (wroot and inside(root, wroot))
+                live.add(run_id)
+                meta[run_id] = (tid, foreign)
+                ending.pop(run_id, None)
+                read(db, run_id, items)
+                if not foreign or run_id in touched:
+                    runs.append({'runId': run_id, 'threadId': tid, 'ours': ours})
+            for k in list(meta):
+                if k in live:
                     continue
-                runs.append({'runId': run_id, 'threadId': tid, 'ours': ours})
-                since = seen.get(run_id, '')
-                cur = db.execute(ITEMS, (run_id, since))
-                cols = [c[0] for c in cur.description]
-                for row in cur.fetchall():
-                    d = dict(zip(cols, row))
-                    d['runId'] = run_id
-                    d['threadId'] = tid
-                    items.append(d)
-                    if (d['updatedAt'] or '') > since:
-                        since = d['updatedAt']
-                seen[run_id] = since
-            live = set(r['runId'] for r in runs)
-            for k in list(seen):
-                if k not in live:
-                    del seen[k]
+                if time.time() < ending.setdefault(k, time.time() + 5):
+                    read(db, k, items)
+                else:
+                    del meta[k], ending[k]
+                    seen.pop(k, None)
+                    touched.discard(k)
+            while len(sent) > 5000:
+                del sent[next(iter(sent))]
             key = json.dumps(runs, sort_keys=True)
             now = time.time()
             if items or key != last or now - beat > 15:
-                emit({'runs': runs, 'items': items})
+                emit({'runs': runs, 'items': items, 'now': int(now * 1000)})
                 last = key
                 beat = now
-            time.sleep(0.4 if runs else 1.0)
+            time.sleep(0.4 if runs or meta else 1.0)
     except (BrokenPipeError, KeyboardInterrupt):
         sys.exit(0)
     except Exception as e:
@@ -136,7 +168,11 @@ export class RemoteActivityWatcher {
             continue;
           }
           this.failures = 0;
-          this.onTick({ runs: Array.isArray(msg.runs) ? msg.runs : [], items: Array.isArray(msg.items) ? msg.items : [] });
+          this.onTick({
+            runs: Array.isArray(msg.runs) ? msg.runs : [],
+            items: Array.isArray(msg.items) ? msg.items : [],
+            ...(typeof msg.now === 'number' ? { now: msg.now } : {}),
+          });
         } catch {
           /* partial/garbled line */
         }

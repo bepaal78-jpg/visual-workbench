@@ -68,6 +68,17 @@ type Drag =
   | { kind: 'create'; type: WbNodeType; start: Pt }
   | { kind: 'draw'; pts: Pt[] };
 
+const COLOR_LABEL: Record<WbColor, string> = {
+  gray: 'Grau',
+  blue: 'Blau',
+  green: 'Grün',
+  yellow: 'Gelb',
+  orange: 'Orange',
+  red: 'Rot',
+  purple: 'Lila',
+  pink: 'Pink',
+  teal: 'Türkis',
+};
 const MIN_ZOOM = 0.02;
 const MAX_ZOOM = 3;
 const SAVE_DELAY = 350;
@@ -1100,7 +1111,7 @@ export function WhiteboardCanvas() {
       <div
         ref={containerRef}
         tabIndex={0}
-        className="relative min-h-0 flex-1 overflow-hidden outline-none select-none"
+        className="relative min-h-0 flex-1 overflow-hidden outline-none select-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/50"
         style={{
           cursor,
           touchAction: 'none',
@@ -1214,7 +1225,7 @@ export function WhiteboardCanvas() {
                 className="absolute flex animate-pulse items-center gap-1.5 rounded-full bg-ai px-2.5 font-semibold whitespace-nowrap text-black"
                 style={{ left: 0, top: -30 / view.zoom, fontSize: 12 / view.zoom, lineHeight: `${22 / view.zoom}px` }}
               >
-                KI arbeitet hier{claim.label ? ` – ${claim.label}` : ''}
+                KI arbeitet hier{claim.label ? <span data-no-i18n> – {claim.label}</span> : null}
               </span>
             </div>
           )}
@@ -1755,7 +1766,7 @@ function NodeView({
           {editing ? (
             <EditBox node={node} isNew={editing.isNew} onDone={onFinishEdit} single />
           ) : (
-            <span className="truncate text-[14px] font-semibold" style={{ color: color.ink }}>
+            <span data-no-i18n={node.text ? true : undefined} className="truncate text-[14px] font-semibold" style={{ color: color.ink }}>
               {node.text || 'Rahmen'}
             </span>
           )}
@@ -1791,7 +1802,7 @@ function NodeView({
           style={{ background: color.bg, color: color.ink, cursor: 'move' }}
         >
           <span className="shrink-0 opacity-80">{icon}</span>
-          <span className="min-w-0 flex-1 truncate">{headerTitle}</span>
+          <span data-no-i18n={node.title || domain ? true : undefined} className="min-w-0 flex-1 truncate">{headerTitle}</span>
           {isExternal && (
             <a
               href={safeUrl}
@@ -1812,6 +1823,7 @@ function NodeView({
             <>
               <img
                 src={safeUrl}
+                data-no-i18n={node.title || node.text ? true : undefined}
                 alt={node.title || node.text || 'Whiteboard-Bild'}
                 draggable={false}
                 className="min-h-0 w-full flex-1 object-contain bg-black/30"
@@ -1854,7 +1866,7 @@ function NodeView({
               {videoInfo.kind === 'tiktok' && (
                 <div className="flex h-full flex-col items-center justify-center gap-2 p-3 text-center">
                   {safePoster && (
-                    <img src={safePoster} alt={headerTitle} className="max-h-[60%] rounded-lg object-cover" draggable={false} />
+                    <img src={safePoster} alt="" className="max-h-[60%] rounded-lg object-cover" draggable={false} />
                   )}
                   <a
                     href={videoInfo.url}
@@ -1872,7 +1884,7 @@ function NodeView({
           {node.type === 'link' && (
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
               {safePoster && (
-                <img src={safePoster} alt={headerTitle} draggable={false} className="h-24 w-full shrink-0 object-cover" />
+                <img src={safePoster} alt="" draggable={false} className="h-24 w-full shrink-0 object-cover" />
               )}
               <div className="flex min-h-0 flex-1 flex-col gap-1 px-3 py-2.5">
                 <div className="flex items-center justify-between gap-2">
@@ -1890,7 +1902,7 @@ function NodeView({
                     </a>
                   )}
                 </div>
-                {node.title && <div className="truncate text-[13px] font-semibold text-fg">{node.title}</div>}
+                {node.title && <div data-no-i18n className="truncate text-[13px] font-semibold text-fg">{node.title}</div>}
                 {editing ? (
                   <div className="min-h-0 text-[12px] leading-snug text-fg">
                     <EditBox node={node} isNew={editing.isNew} onDone={onFinishEdit} />
@@ -1920,8 +1932,8 @@ function NodeView({
           (['top', 'right', 'bottom', 'left'] as Side[]).map((s) => (
             <span
               key={s}
-              data-wb-port={s}
-              data-wb-node-id={node.id}
+              data-wb-port={node.id}
+              title="Ziehen zum Verbinden"
               className="pointer-events-auto absolute z-10 rounded-full border border-accent bg-canvas hover:scale-125"
               style={{
                 width: 10 / zoom,
@@ -2129,6 +2141,7 @@ function EdgeLabel({ edge, at, selected, editing, onDone }: { edge: WbEdge; at: 
       ) : (
         <span
           data-wb-edge={edge.id}
+          data-no-i18n
           className={cn('block cursor-pointer rounded-full bg-elevated px-2 py-[1px] text-[11.5px] font-medium whitespace-nowrap text-fg/85 shadow-sm ring-1', selected ? 'ring-accent text-fg' : 'ring-line')}
         >
           {edge.label}
@@ -2185,7 +2198,9 @@ function SelectionBar({
         <button
           key={c}
           type="button"
-          title={c}
+          title={COLOR_LABEL[c]}
+          aria-label={COLOR_LABEL[c]}
+          aria-pressed={current === c}
           onClick={() => onColor(c)}
           className={cn('h-5 w-5 rounded-full ring-offset-1 ring-offset-elevated', current === c && 'ring-2 ring-fg/70')}
           style={{ background: EDGE_COLOR[c] }}

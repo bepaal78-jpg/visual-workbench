@@ -31,21 +31,14 @@ import { computeDeviceGeometry, DeviceFrame } from './DeviceFrame';
 import { PreviewFrame, type PreviewFrameHandle } from './PreviewFrame';
 import { PhoneDeployButton } from './PhoneDeployPopover';
 import { OptionsMenu } from './OptionsMenu';
-import { DetachButton } from './DetachButton';
 import { SplitFrame, SplitSelect } from './SplitPreview';
 import { MobileVersionSwitcher } from './MobileVersionSwitcher';
 import { usePersistentState } from '../hooks/usePersistentState';
 import {
   Badge,
   Button,
-  EmptyState,
   IconButton,
-  PanelHeader,
-  Segmented,
   Select,
-  ToggleChip,
-  Toolbar,
-  ToolbarDivider,
 } from './ui';
 
 const STAGE_PAD = 6;
@@ -86,7 +79,6 @@ export function MobilePreviewPanel({ active = true, maximized, onToggleMaximize,
     notify,
     updateConfig,
     interactionMode,
-    setInteractionMode,
     allMobileProfiles,
     flashAnnotationId,
     focusAnnotation,
@@ -177,16 +169,6 @@ export function MobilePreviewPanel({ active = true, maximized, onToggleMaximize,
       if (!res.ok) notify('error', `ADB-Befehl „${action}“ fehlgeschlagen`);
       return res;
     });
-
-  const setBridgeMode = async (mode: 'simulator' | 'adb') => {
-    if (mode === config.mobileBridgeMode) return;
-    await updateConfig({ mobileBridgeMode: mode });
-    if (mode === 'adb' && state.adbDevices.length === 0) {
-      const devices = await refreshAdb();
-      const first = devices.find((d) => d.state === 'device');
-      if (first) await run('ADB-Gerät wählen', () => api.selectAdbDevice(first.serial));
-    }
-  };
 
   const onDeviceSelect = async (value: string) => {
     if (value === 'action:refresh') {

@@ -6,7 +6,7 @@ import {
   type ImperativePanelGroupHandle,
   type ImperativePanelHandle,
 } from 'react-resizable-panels';
-import { ChevronUp, Columns2, MessageSquare, Monitor, PanelBottom, PanelLeftOpen, Smartphone } from 'lucide-react';
+import { ChevronUp, MessageSquare, PanelLeftOpen } from 'lucide-react';
 import {
   hasHotkeyModifier,
   matchesHotkey,
@@ -30,7 +30,6 @@ import { MobilePreviewPanel } from './MobilePreviewPanel';
 import { BottomWorkspacePanel } from './BottomWorkspacePanel';
 import { DetachedPlaceholder } from './DetachButton';
 import { useDetachedPanels } from '../state/windowPanels';
-import { IconButton, Kbd, Segmented } from './ui';
 
 type FocusTarget = 'chat' | 'desktop' | 'mobile';
 
@@ -56,10 +55,20 @@ function focusPanel(target: FocusTarget) {
 }
 
 /** Toggle bottom bar & panel focus shortcuts – driven by `state.config.hotkeys`. */
-function useShellShortcuts(toggleBottom: () => void, focus: (t: FocusTarget) => void) {
+function useShellShortcuts(active: boolean, toggleBottom: () => void, focus: (t: FocusTarget) => void) {
   const { state } = useWorkbenchState();
-  const ref = useRef({ toggleBottom, focus, hotkeys: state.config.hotkeys });
-  ref.current = { toggleBottom, focus, hotkeys: state.config.hotkeys };
+  // Behind the whiteboard these act on panels nobody sees: go back to the previews first.
+  const handlers = {
+    toggleBottom: () => (active ? toggleBottom() : setWorkbenchPage('workspace')),
+    focus: (t: FocusTarget) => {
+      if (active) return focus(t);
+      if (t !== 'chat') setWorkbenchPage('workspace');
+      focusPanel(t);
+    },
+    hotkeys: state.config.hotkeys,
+  };
+  const ref = useRef(handlers);
+  ref.current = handlers;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
@@ -287,8 +296,8 @@ function WhiteboardLayout({
         <Panel id="wb-board" order={2} minSize={40}>
           <div className="wb-card h-full overflow-hidden">
             <WhiteboardBoundary>
-          <WhiteboardCanvas />
-        </WhiteboardBoundary>
+              <WhiteboardCanvas />
+            </WhiteboardBoundary>
           </div>
         </Panel>
       </PanelGroup>
@@ -361,6 +370,8 @@ function UltrawideLayout({
   const [mobileHidden, setMobileHidden] = useState(false);
   const [maximized, setMaximized] = useState<SurfaceType | null>(null);
   const saved = useRef<{ outer: number[]; vert: number[]; top: number[] } | null>(null);
+  /** True while we move the chat panel ourselves: its callbacks must not overwrite the shared chat width/visibility. */
+  const chatSyncingRef = useRef(false);
 
   // Reset transient maximize state when the user switches the 21:9 arrangement.
   useEffect(() => {
@@ -386,6 +397,7 @@ function UltrawideLayout({
     saved.current = null;
     setMaximized(null);
     if (!s) return;
+    chatSyncingRef.current = true;
     outerRef.current?.setLayout(s.outer);
     vertRef.current?.setLayout(s.vert);
     topRef.current?.setLayout(s.top);
@@ -404,6 +416,7 @@ function UltrawideLayout({
           top: topRef.current?.getLayout() ?? [68, 32],
         };
       }
+      chatSyncingRef.current = true;
       if (ultrawideArrangement === 'bottom_wide') {
         outerRef.current?.setLayout([0, 100]);
         vertRef.current?.setLayout([100, 0]);
@@ -437,10 +450,9 @@ function UltrawideLayout({
     },
     [maximized, restore],
   );
-  useShellShortcuts(toggleBottom, focus);
+  useShellShortcuts(active, toggleBottom, focus);
 
   // Sync shared chat width & collapsed state when returning from Whiteboard or after layout restore.
-  const chatSyncingRef = useRef(false);
   useLayoutEffect(() => {
     if (!active) return;
     const p = chatRef.current;
@@ -459,7 +471,10 @@ function UltrawideLayout({
     const raf = requestAnimationFrame(() => {
       chatSyncingRef.current = false;
     });
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      chatSyncingRef.current = false;
+    };
   }, [active, ultrawideArrangement, chatSplitRef, maximized]);
 
   // Eye toggles. Desktop and Handy never both disappear: hiding one re-shows the other.
@@ -540,8 +555,8 @@ function UltrawideLayout({
       }}
     >
       <div className="wb-card h-full">
-            <ShellChat onCollapse={() => chatRef.current?.collapse()} />
-          </div>
+        <ShellChat onCollapse={() => chatRef.current?.collapse()} />
+      </div>
     </Panel>
   );
 
@@ -695,7 +710,11 @@ function StandardLayout({
   const stageRef = useRef<ImperativePanelGroupHandle>(null);
   const [chatCollapsed, setChatCollapsed] = useState(false);
   const [bottomCollapsed, setBottomCollapsed] = useState(false);
-  const [maximized, setMaximized] = useState<SurfaceType | null>(null);
+  const [maximized, setMaximized] = useState(false);
+  /** What maximizing hid, so leaving it brings back exactly that. */
+  const beforeMaximize = useRef<{ tab: StandardViewportTab; surface: SurfaceType; bottomCollapsed: boolean } | null>(null);
+  /** True while we move the chat panel ourselves: its callbacks must not overwrite the shared chat width/visibility. */
+  const chatSyncingRef = useRef(false);
   const [splitLayout, setSplitLayout] = usePersistentState<number[]>('16x9:split', [62, 38]);
   const tabRef = useRef(tab);
   tabRef.current = tab;
@@ -724,15 +743,25 @@ function StandardLayout({
   const toggleMaximize = useCallback(
     (surface: SurfaceType) => {
       if (maximized) {
-        chatRef.current?.expand();
-        bottomRef.current?.expand();
-        setMaximized(null);
+        const before = beforeMaximize.current;
+        beforeMaximize.current = null;
+        if (!before?.bottomCollapsed) bottomRef.current?.expand();
+        // Keep a tab the user picked while maximized.
+        if (before && tabRef.current === before.surface) setTab(before.tab);
+        // The chat follows from the shared chat state (sync effect below).
+        setMaximized(false);
         return;
       }
+      beforeMaximize.current = {
+        tab: tabRef.current,
+        surface,
+        bottomCollapsed: bottomRef.current?.isCollapsed() ?? false,
+      };
+      chatSyncingRef.current = true;
       chatRef.current?.collapse();
       bottomRef.current?.collapse();
-      if (tabRef.current !== 'split_zoom') setTab(surface);
-      setMaximized(surface);
+      setTab(surface);
+      setMaximized(true);
     },
     [maximized, setTab],
   );
@@ -748,10 +777,9 @@ function StandardLayout({
     },
     [setTab],
   );
-  useShellShortcuts(toggleBottom, focus);
+  useShellShortcuts(active, toggleBottom, focus);
 
   // Sync shared chat width & collapsed state when returning from Whiteboard or after layout restore.
-  const chatSyncingRef = useRef(false);
   useLayoutEffect(() => {
     if (!active) return;
     const p = chatRef.current;
@@ -769,7 +797,10 @@ function StandardLayout({
     const raf = requestAnimationFrame(() => {
       chatSyncingRef.current = false;
     });
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      chatSyncingRef.current = false;
+    };
   }, [active, chatSplitRef, maximized]);
 
   // Eye toggles: in 16:9 the preview tab decides what is visible; hiding one shows the other.
@@ -806,7 +837,7 @@ function StandardLayout({
           }}
           onExpand={() => {
             setChatCollapsed(false);
-            setMaximized(null);
+            setMaximized(false);
             if (active && !chatSyncingRef.current) onChatSplit({ collapsed: false });
           }}
         >
@@ -817,7 +848,7 @@ function StandardLayout({
         <ResizeHandle hidden={chatCollapsed} />
         <Panel id="work" order={2} minSize={45}>
           <PanelGroup direction="vertical" autoSaveId="t3wb:16x9:vertical">
-            <Panel id="stage" order={1} defaultSize={76} minSize={35}>
+            <Panel id="stage" order={1} defaultSize={70} minSize={35}>
               <div className="wb-card flex h-full min-h-0 flex-col">
                 <div className="relative min-h-0 flex-1">
                   <PanelGroup
@@ -833,7 +864,7 @@ function StandardLayout({
                       <div className={cn('h-full', tab === 'mobile' && 'invisible')}>
                         <ShellDesktop
                           zoomOverride={tab === 'split_zoom' ? splitZoomFactor : undefined}
-                          maximized={!!maximized}
+                          maximized={maximized && tab !== 'mobile'}
                           onToggleMaximize={() => toggleMaximize('desktop')}
                           onHide={() => toggleVisibility('desktop')}
                         />
@@ -844,7 +875,7 @@ function StandardLayout({
                       <div className={cn('h-full', tab === 'desktop' && 'invisible')}>
                         <ShellMobile
                           active={tab !== 'desktop'}
-                          maximized={!!maximized}
+                          maximized={maximized && tab !== 'desktop'}
                           onToggleMaximize={() => toggleMaximize('mobile')}
                           onHide={() => toggleVisibility('mobile')}
                         />
@@ -860,14 +891,14 @@ function StandardLayout({
               ref={bottomRef}
               id="bottom"
               order={2}
-              defaultSize={24}
+              defaultSize={30}
               minSize={5}
               collapsible
               collapsedSize={0}
               onCollapse={() => setBottomCollapsed(true)}
               onExpand={() => {
                 setBottomCollapsed(false);
-                setMaximized(null);
+                setMaximized(false);
               }}
             >
               <BottomWorkspacePanel onCollapse={toggleBottom} onExpandRequest={() => bottomRef.current?.resize(28)} />

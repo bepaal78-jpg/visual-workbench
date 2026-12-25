@@ -17,6 +17,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, writeFileSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { SshEnvironment } from './t3Environments.js';
+import { lineDiff } from './lineDiff.js';
 
 export const MIRROR_STATE_FILE = '.wb-mirror-state.json';
 
@@ -240,7 +241,7 @@ def walk(top):
     for d, dirs, files in os.walk(top):
         dirs[:] = [x for x in dirs if x not in EXCLUDED]
         yield d, files
-seen = set(); sent = 0; count = 0; total = 0; todo = []
+state = {}; seen = set(); sent = 0; count = 0; total = 0; todo = []
 for d, files in walk(ROOT):
     for name in files:
         if skip_file(name): continue
@@ -248,7 +249,7 @@ for d, files in walk(ROOT):
         try: st = os.stat(p)
         except OSError: continue
         if not stat.S_ISREG(st.st_mode) or st.st_size > MAX: continue
-        seen.add(r); count += 1; total += st.st_size
+        seen.add(r); count += 1; total += st.st_size; state[p] = (st.st_size, st.st_mtime_ns)
         k = KNOWN.get(r)
         if not k or not same(k, st): todo.append((st.st_size, p))
 # A whole workspace (many repositories) or a giant folder is no project: refuse before sending anything.
@@ -261,12 +262,6 @@ except OSError:
 if count > ${MIRROR_MAX_FILES} or total > ${MIRROR_MAX_TOTAL_BYTES} or (repos >= 3 and count > 3000):
     emit({"t": "toolarge", "n": count, "bytes": total, "repos": repos})
     sys.exit(0)
-# Small files first: package.json, configs and sources arrive within seconds, big assets last.
-for _size, p in sorted(todo):
-    if send(p): sent += 1
-for r in KNOWN:
-    if r not in seen: emit({"t": "d", "p": r})
-
 IN_MODIFY=0x2; IN_CLOSE_WRITE=0x8; IN_MOVED_FROM=0x40; IN_MOVED_TO=0x80; IN_CREATE=0x100; IN_DELETE=0x200
 IN_DELETE_SELF=0x400; IN_ISDIR=0x40000000; IN_Q_OVERFLOW=0x4000
 MASK = IN_CLOSE_WRITE|IN_MOVED_FROM|IN_MOVED_TO|IN_CREATE|IN_DELETE|IN_DELETE_SELF
@@ -277,23 +272,29 @@ try:
 except Exception:
     fd = -1
 wds = {}
+# False = the server's watch limit is used up: part of the project would never report a change.
 def add(d):
     for sub, _files in walk(d):
-        wd = libc.inotify_add_watch(fd, sub.encode(), MASK)
+        wd = libc.inotify_add_watch(fd, os.fsencode(sub), MASK)
         if wd >= 0: wds[wd] = sub
+        elif ctypes.get_errno() == 28: return False
+    return True
 def excluded(p): return any(part in EXCLUDED for part in rel(p).split('/'))
+# Watch BEFORE the first transfer: what the AI saves while a big project is still being copied counts too.
+if fd >= 0 and not add(ROOT):
+    os.close(fd); fd = -1; wds = {}
+# Small files first: package.json, configs and sources arrive within seconds, big assets last.
+for _size, p in sorted(todo):
+    if send(p): sent += 1
+for r in KNOWN:
+    if r not in seen: emit({"t": "d", "p": r})
 if fd < 0:
     emit({"t": "ready", "n": count, "sent": sent, "mode": "poll"})
-    state = {}
-    for d, files in walk(ROOT):
-        for name in files:
-            if skip_file(name): continue
-            p = os.path.join(d, name)
-            try: st = os.stat(p); state[p] = (st.st_size, st.st_mtime_ns)
-            except OSError: pass
+    took = 0
     while True:
-        time.sleep(2)
+        time.sleep(max(1, took * 4))
         alive()
+        began = time.time()
         now = {}
         for d, files in walk(ROOT):
             for name in files:
@@ -306,7 +307,7 @@ if fd < 0:
         for p in state:
             if p not in now: emit({"t": "d", "p": rel(p)})
         state = now
-add(ROOT)
+        took = time.time() - began
 emit({"t": "ready", "n": count, "sent": sent, "mode": "inotify"})
 buf = b''
 while True:
@@ -329,7 +330,7 @@ while True:
         if excluded(p): continue
         if mask & IN_ISDIR:
             if mask & (IN_CREATE | IN_MOVED_TO):
-                add(p)
+                if not add(p): emit({"t": "resync"}); continue
                 for d, files in walk(p):
                     for f in files:
                         if not skip_file(f): send(os.path.join(d, f))
@@ -354,8 +355,8 @@ export interface RemoteMirrorOptions {
   remoteRoot: string;
   localRoot: string;
   onStatus(status: MirrorStatus): void;
-  /** A file in the mirror changed (relative path, forward slashes). */
-  onChange?(rel: string): void;
+  /** A file in the mirror changed (relative path, forward slashes); `diff` for text files. */
+  onChange?(rel: string, diff?: string): void;
   log(...args: unknown[]): void;
 }
 
@@ -526,9 +527,13 @@ export class RemoteMirror {
         return;
       }
       if (msg.t === 'w') {
-        if (await this.applyWrite(msg.p, msg.d, msg.s, msg.m)) {
+        const res = await this.applyWrite(msg.p, msg.d, msg.s, msg.m, ready);
+        if (res) {
           synced++;
-          if (ready) this.changed(msg.p);
+          if (ready) {
+            // Saved again with the same content: nothing to show.
+            if (res.changed) this.changed(msg.p, res.diff);
+          }
           else if (Date.now() - lastStatusAt > 500) {
             lastStatusAt = Date.now();
             this.setStatus({ detail: `Erstabgleich … ${synced} Dateien` });
@@ -632,7 +637,7 @@ export class RemoteMirror {
     child.once('close', (code) => onGone(`ssh beendet (Code ${code})`));
   }
 
-  private changed(rel: string): void {
+  private changed(rel: string, diff?: string): void {
     // Bursts (an install, a generator) must not flood the window with status updates: ≤ 4 per second.
     this.status = { ...this.status, lastChangeAt: new Date().toISOString(), filesSynced: this.knownCount };
     if (!this.statusTimer) {
@@ -641,12 +646,13 @@ export class RemoteMirror {
         if (!this.stopped) this.opts.onStatus(this.getStatus());
       }, 250);
     }
-    this.opts.onChange?.(rel);
+    this.opts.onChange?.(rel, diff);
   }
 
-  private async applyWrite(rel: string, b64: string, size: number, mtime: number): Promise<boolean> {
+  /** Null = not written. With `compare` the old content is read first to tell what changed. */
+  private async applyWrite(rel: string, b64: string, size: number, mtime: number, compare: boolean): Promise<{ changed: boolean; diff?: string } | null> {
     const file = safeLocalPath(this.opts.localRoot, rel);
-    if (!file) return false;
+    if (!file) return null;
     try {
       const dir = path.dirname(file);
       if (!this.madeDirs.has(dir)) {
@@ -654,16 +660,23 @@ export class RemoteMirror {
         if (this.madeDirs.size > 20_000) this.madeDirs.clear();
         this.madeDirs.add(dir);
       }
+      const data = Buffer.from(b64, 'base64');
+      let result: { changed: boolean; diff?: string } = { changed: true };
+      if (compare && data.length <= 400_000) {
+        const old = await fs.readFile(file).catch(() => null);
+        if (old?.equals(data)) result = { changed: false };
+        else if (!data.includes(0) && (!old || old.length <= 400_000)) result.diff = lineDiff(old?.toString('utf8') ?? '', data.toString('utf8'));
+      }
       const tmp = `${file}.wb-tmp`;
-      await fs.writeFile(tmp, Buffer.from(b64, 'base64'));
+      await fs.writeFile(tmp, data);
       await fs.rename(tmp, file);
       this.setKnown(rel, [size, mtime]);
       this.scheduleSave();
-      return true;
+      return result;
     } catch (err) {
       this.madeDirs.clear();
       this.opts.log(`mirror write failed for ${rel}:`, (err as Error).message);
-      return false;
+      return null;
     }
   }
 

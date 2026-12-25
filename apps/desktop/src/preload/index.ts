@@ -4,7 +4,7 @@
  */
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import type { IPC_CHANNELS as CoreIpcChannels } from '@visual-workbench/core' with { 'resolution-mode': 'import' };
-import type { ChatTermEvent, PhoneInstallStatus, ServerPickFolderRequest } from '@visual-workbench/core' with { 'resolution-mode': 'import' };
+import type { ChatTermEvent, PhoneInstallStatus, ServerPickFolderRequest, SurfaceType } from '@visual-workbench/core' with { 'resolution-mode': 'import' };
 import type { AdbStreamEvent, AiActivityView, AppUpdateState, ChatEvent, DetachablePanel, NativeDockView, PreviewFreezeEvent, PreviewRemountEvent, T3EmbedState, T3SyncState, Unsubscribe, VersionView, WhiteboardEvent, WorkbenchApi } from './api.js';
 
 /**
@@ -70,6 +70,7 @@ const IPC: typeof CoreIpcChannels = {
   VERSIONS_VIEW_SET: 'workbench:versions:view-set',
   VERSIONS_VIEW_EVENT: 'workbench:versions:view-event',
   UI_CONTEXT_SET: 'workbench:ui:context-set',
+  UI_SHOW_SURFACE_EVENT: 'workbench:ui:show-surface-event',
   UPDATE_GET: 'workbench:update:get',
   UPDATE_EVENT: 'workbench:update:event',
   UPDATE_CHECK: 'workbench:update:check',
@@ -178,6 +179,7 @@ const api: WorkbenchApi = {
   reportVersionView: (view) => invoke(IPC.VERSIONS_VIEW_SET, view),
   onVersionView: (cb) => subscribe<VersionView>(IPC.VERSIONS_VIEW_EVENT, cb),
   reportUiContext: (ctx) => invoke(IPC.UI_CONTEXT_SET, ctx),
+  onShowSurface: (cb) => subscribe<SurfaceType>(IPC.UI_SHOW_SURFACE_EVENT, cb),
   getUpdateState: () => invoke(IPC.UPDATE_GET),
   onUpdateState: (cb) => subscribe<AppUpdateState>(IPC.UPDATE_EVENT, cb),
   checkForUpdates: () => invoke(IPC.UPDATE_CHECK),

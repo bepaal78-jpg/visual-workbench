@@ -33,18 +33,20 @@ export function UpdateOverlay() {
   const [dismissedReady, setDismissedReady] = useState<string | null>(null);
   const [greeting, setGreeting] = useState<{ from: string; to: string } | null>(null);
 
+  const updatedFrom = state?.updatedFrom;
+  const current = state?.current;
   useEffect(() => {
-    if (!state?.updatedFrom) return;
+    if (!updatedFrom || !current) return;
     try {
-      if (localStorage.getItem(GREETED_KEY) === state.current) return;
-      localStorage.setItem(GREETED_KEY, state.current);
+      if (localStorage.getItem(GREETED_KEY) === current) return;
+      localStorage.setItem(GREETED_KEY, current);
     } catch {
       /* storage off: show anyway */
     }
-    setGreeting({ from: state.updatedFrom, to: state.current });
+    setGreeting({ from: updatedFrom, to: current });
     const t = window.setTimeout(() => setGreeting(null), 5500);
     return () => window.clearTimeout(t);
-  }, [state?.updatedFrom, state?.current]);
+  }, [updatedFrom, current]);
 
   if (state?.status === 'restarting') {
     return (

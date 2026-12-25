@@ -236,7 +236,7 @@ function main(): void {
     for (const c of clients) c.write(': ping\n\n');
   }, 20_000).unref();
 
-  void runBuild().then((ok) => {
+  void runBuild().then(() => {
     server.once('error', (err) => {
       console.log(`ERROR in wb-serve: ${(err as NodeJS.ErrnoException).code === 'EADDRINUSE' ? `Port ${opts.port} ist belegt` : err.message}`);
       process.exit(1);

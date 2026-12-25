@@ -17,6 +17,9 @@ type View = 'open' | 'done';
 
 const STATUS_ORDER: AnnotationStatus[] = ['open', 'queued', 'in_progress', 'resolved'];
 
+/** Chips of selected markings next to the send button; the rest is summed up as "+n". */
+const MAX_CHIPS = 4;
+
 export function QueueTab() {
   const {
     api,
@@ -67,6 +70,15 @@ export function QueueTab() {
   }, [all, filter, view]);
 
   const selected = everything.filter((a) => a.selectedForPrompt && a.status !== 'resolved');
+  const send = async () => {
+    if (!selected.length || sending) return;
+    setSending(true);
+    try {
+      if (await sendAnnotationsToOpenChat(selected.map((a) => a.id), extraText)) setExtraText('');
+    } finally {
+      setSending(false);
+    }
+  };
   const visibleSelectable = list.filter((a) => a.status !== 'resolved');
   const allVisibleSelected = visibleSelectable.length > 0 && visibleSelectable.every((a) => a.selectedForPrompt);
 
@@ -115,6 +127,7 @@ export function QueueTab() {
               key={f.id}
               type="button"
               onClick={() => setFilter(f.id)}
+              aria-pressed={filter === f.id}
               className={cn(
                 'inline-flex h-6 items-center gap-1.5 rounded-[8px] px-2 text-[11.5px] font-medium transition-colors active:scale-[0.97]',
                 filter === f.id ? 'bg-white/[0.12] text-fg' : 'bg-white/[0.04] text-muted hover:bg-white/[0.08] hover:text-fg',
@@ -170,12 +183,14 @@ export function QueueTab() {
         {list.length === 0 ? (
           view === 'done' ? (
             <EmptyState
+              compact
               icon={<CheckCheck size={18} />}
               title={all.length ? 'Keine erledigten Markierungen für diesen Filter' : 'Noch nichts erledigt'}
               description="Sobald die KI gesendete Markierungen abgearbeitet hat, landen sie automatisch hier und verschwinden aus der Vorschau."
             />
           ) : (
             <EmptyState
+              compact
               icon={<Crosshair size={18} />}
               title={all.length ? 'Keine Markierungen für diesen Filter' : resolvedCount ? 'Alles erledigt' : 'Noch keine Markierungen'}
               description={
@@ -210,37 +225,42 @@ export function QueueTab() {
       </div>
 
       {/* footer: one click sends every selected marking (+ comments, crops, screenshots) to the open chat */}
-      <div className="flex shrink-0 flex-col gap-2 border-t border-line px-3 py-2.5">
-        {selected.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1 text-[11px] text-muted">
-            <span className="font-mono text-fg">{selected.length}</span> ausgewählt:
-            {selected.map((a) => {
-              const meta = ANNOTATION_KIND_META[a.kind ?? 'change'];
-              return (
-                <span
-                  key={a.id}
-                  title={`${meta.label}${a.comment ? ` – ${a.comment}` : ''}`}
-                  className="inline-flex items-center gap-1 rounded-full bg-white/[0.05] px-2 font-mono text-[10.5px] leading-5"
-                  style={{ color: a.author === 'ai' ? 'var(--color-ai)' : meta.color }}
-                >
-                  <span className="size-1.5 rounded-full" style={{ backgroundColor: a.author === 'ai' ? 'var(--color-ai)' : meta.color }} />{a.id}
-                </span>
-              );
-            })}
-          </div>
-        )}
+      <div className="shrink-0 border-t border-line px-3 py-2">
         <div className="flex items-center gap-2">
+          {selected.length > 0 && (
+            <div className="flex shrink-0 items-center gap-1 text-[11px] text-muted">
+              {selected.slice(0, MAX_CHIPS).map((a) => {
+                const meta = ANNOTATION_KIND_META[a.kind ?? 'change'];
+                const color = a.author === 'ai' ? 'var(--color-ai)' : meta.color;
+                return (
+                  <span
+                    key={a.id}
+                    title={`${meta.label}${a.comment ? ` – ${a.comment}` : ''}`}
+                    className="inline-flex items-center gap-1 rounded-full bg-white/[0.05] px-2 font-mono text-[10.5px] leading-5"
+                    style={{ color }}
+                  >
+                    <span className="size-1.5 rounded-full" style={{ backgroundColor: color }} />
+                    {a.id}
+                  </span>
+                );
+              })}
+              {selected.length > MAX_CHIPS && (
+                <span className="font-mono" title={selected.slice(MAX_CHIPS).map((a) => a.id).join(', ')}>
+                  +{selected.length - MAX_CHIPS}
+                </span>
+              )}
+            </div>
+          )}
           <TextInput
             value={extraText}
             onChange={(e) => setExtraText(e.target.value)}
             placeholder={selected.length ? 'Optional: Zusatz für die KI …' : 'Markierungen mit M setzen – sie landen automatisch hier.'}
             disabled={!selected.length || sending}
-            className="h-8 flex-1 text-[12.5px] disabled:opacity-60"
+            className="h-8 min-w-0 flex-1 text-[12.5px] disabled:opacity-60"
             onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                (e.currentTarget.nextElementSibling as HTMLButtonElement | null)?.click();
-              }
+              if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+              e.preventDefault();
+              void send();
             }}
           />
           <Button
@@ -248,14 +268,7 @@ export function QueueTab() {
             size="md"
             disabled={!selected.length || sending}
             icon={<Send size={12} />}
-            onClick={async () => {
-              setSending(true);
-              try {
-                if (await sendAnnotationsToOpenChat(selected.map((a) => a.id), extraText)) setExtraText('');
-              } finally {
-                setSending(false);
-              }
-            }}
+            onClick={() => void send()}
             title={
               chatOpen
                 ? 'Alle ausgewählten Markierungen mit Kommentaren, Ausschnitten und Screenshots in den links offenen Chat senden (Strg+Enter)'
@@ -305,8 +318,13 @@ function QueueRow({
     };
   }, []);
 
+  const discardRef = useRef(false);
   const commit = () => {
     setEditing(false);
+    if (discardRef.current) {
+      discardRef.current = false;
+      return;
+    }
     if (text.trim() !== a.comment) onComment(text.trim());
   };
 
@@ -319,6 +337,12 @@ function QueueRow({
     <li
       onClick={(e) => {
         if ((e.target as HTMLElement).closest('button, input, select, textarea, a')) return;
+        onFocus();
+      }}
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+        e.preventDefault();
         onFocus();
       }}
       title="Klicken, um in der Vorschau dorthin zu springen"
@@ -377,11 +401,11 @@ function QueueRow({
             <SurfaceIcon size={11} />
             {a.deviceLabel}
           </span>
-          <span className="max-w-[200px] truncate rounded-md bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-muted" title={a.routeOrActivity}>
+          <span className="max-w-[200px] truncate rounded-md bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-muted" title={a.routeOrActivity} data-no-i18n>
             {a.routeOrActivity}
           </span>
           {a.domContext?.componentName && (
-            <span className="font-mono text-[10.5px] text-ai">&lt;{a.domContext.componentName}&gt;</span>
+            <span className="font-mono text-[10.5px] text-ai" data-no-i18n>&lt;{a.domContext.componentName}&gt;</span>
           )}
           <span className="ml-auto text-[10.5px] text-faint">{formatRelative(a.updatedAt)}</span>
         </div>
@@ -397,8 +421,9 @@ function QueueRow({
               e.preventDefault();
               e.currentTarget.blur();
             } else if (e.key === 'Escape') {
+              // blur() runs commit() with the typed text still in scope – without the flag Escape would save it.
+              discardRef.current = true;
               setText(a.comment);
-              setEditing(false);
               e.currentTarget.blur();
             }
           }}
@@ -411,7 +436,7 @@ function QueueRow({
           <div className="mt-1 flex items-center gap-1 px-0.5 text-[11px] text-ok/90" title={a.resolutionNote}>
             <CheckCheck size={11} className="shrink-0" />
             <span className="truncate">
-              {a.resolutionNote || 'Erledigt'}
+              {a.resolutionNote ? <span data-no-i18n>{a.resolutionNote}</span> : 'Erledigt'}
               {a.resolvedAt ? ` · ${formatRelative(a.resolvedAt)}` : ''}
             </span>
           </div>
@@ -419,6 +444,7 @@ function QueueRow({
       </div>
       <div className="flex shrink-0 flex-col items-end gap-1.5">
         <Select
+          aria-label={`Status von ${a.id}`}
           value={a.status}
           onChange={(e) => onStatus(e.target.value as AnnotationStatus)}
           className={cn(

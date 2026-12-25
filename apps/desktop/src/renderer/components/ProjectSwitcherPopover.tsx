@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Folder, FolderPlus, Pin, PinOff, Plus, RefreshCw, Search, Server } from 'lucide-react';
 import { openServerDialog } from './servers/ServerPanels';
 import type { KnownProjectEntry } from '@visual-workbench/core';
 import { useWorkbenchState } from '../state/WorkbenchContext';
-import { cn } from '../lib/format';
+import { cn, normPath } from '../lib/format';
 import { usePersistentState } from '../hooks/usePersistentState';
 import {
   Button,
@@ -20,8 +20,8 @@ import {
 
 /*
  * Project picker modelled on T3 Code's `SidebarProjectScopeMenu` combobox
- * (MIT, (c) T3 Tools Inc.): underline search, "Add project", "All projects"
- * with a check badge on its icon, then projects with monogram + pin button.
+ * (MIT, (c) T3 Tools Inc.): underline search, "Add project", then projects
+ * with monogram + pin button; the open project carries a check badge.
  */
 
 interface ProjectSwitcherPopoverProps {
@@ -29,11 +29,12 @@ interface ProjectSwitcherPopoverProps {
   onClose: () => void;
 }
 
+const NO_PROJECTS: KnownProjectEntry[] = [];
+
 type Item =
   | { kind: 'add' }
   | { kind: 'server' }
   | { kind: 'create' }
-  | { kind: 'all' }
   | { kind: 'project'; entry: KnownProjectEntry };
 
 export function ProjectSwitcherPopover({ open, onClose }: ProjectSwitcherPopoverProps) {
@@ -47,6 +48,7 @@ export function ProjectSwitcherPopover({ open, onClose }: ProjectSwitcherPopover
   const [highlight, setHighlight] = useState(0);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const listId = useId();
 
   useEffect(() => {
     if (!open) return;
@@ -55,6 +57,8 @@ export function ProjectSwitcherPopover({ open, onClose }: ProjectSwitcherPopover
       if (!target) return;
       if (rootRef.current?.contains(target)) return;
       if (target.closest('[data-projects-trigger]')) return;
+      // The template picker's list is rendered in a portal, outside of this popover.
+      if (target.closest('[role="listbox"][data-wb-ui]')) return;
       onClose();
     };
     window.addEventListener('mousedown', onDown);
@@ -69,7 +73,7 @@ export function ProjectSwitcherPopover({ open, onClose }: ProjectSwitcherPopover
     }
   }, [open]);
 
-  const projects = state.knownProjects ?? [];
+  const projects = state.knownProjects ?? NO_PROJECTS;
   const pinnedSet = useMemo(() => new Set(pinned.map((p) => p.toLowerCase())), [pinned]);
 
   const items = useMemo<Item[]>(() => {
@@ -85,7 +89,7 @@ export function ProjectSwitcherPopover({ open, onClose }: ProjectSwitcherPopover
       : [...matches].sort(
           (x, y) => Number(pinnedSet.has(y.path.toLowerCase())) - Number(pinnedSet.has(x.path.toLowerCase())),
         );
-    const head: Item[] = q ? [] : [{ kind: 'add' }, { kind: 'server' }, { kind: 'create' }, { kind: 'all' }];
+    const head: Item[] = q ? [] : [{ kind: 'add' }, { kind: 'server' }, { kind: 'create' }];
     return [...head, ...sorted.map((entry) => ({ kind: 'project' as const, entry }))];
   }, [projects, query, pinnedSet]);
 
@@ -101,7 +105,7 @@ export function ProjectSwitcherPopover({ open, onClose }: ProjectSwitcherPopover
 
   if (!open) return null;
 
-  const activeNorm = state.config.projectPath.toLowerCase();
+  const activeNorm = normPath(state.config.projectPath);
 
   const togglePin = (entry: KnownProjectEntry) =>
     setPinned((prev) => {
@@ -124,9 +128,6 @@ export function ProjectSwitcherPopover({ open, onClose }: ProjectSwitcherPopover
       case 'create':
         setCreating((c) => !c);
         return;
-      case 'all':
-        setQuery('');
-        return;
       case 'project':
         onClose();
         void openProjectPath(item.entry.path);
@@ -137,8 +138,7 @@ export function ProjectSwitcherPopover({ open, onClose }: ProjectSwitcherPopover
   const handleCreate = async () => {
     if (!newName.trim() || busy) return;
     setBusy(true);
-    const ok = await createNewProject({ name: newName.trim(), template });
-    setBusy(false);
+    const ok = await createNewProject({ name: newName.trim(), template }).finally(() => setBusy(false));
     if (ok) {
       setNewName('');
       setCreating(false);
@@ -169,6 +169,11 @@ export function ProjectSwitcherPopover({ open, onClose }: ProjectSwitcherPopover
       role="dialog"
       data-no-drag
       aria-label="Projekt wählen"
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || e.defaultPrevented) return;
+        e.preventDefault();
+        onClose();
+      }}
       className={cn(POPOVER_SURFACE, 'absolute top-10 left-2 z-50 flex w-[min(18rem,92vw)] flex-col overflow-hidden')}
     >
       <div className="flex items-end">
@@ -184,17 +189,22 @@ export function ProjectSwitcherPopover({ open, onClose }: ProjectSwitcherPopover
           onKeyDown={onSearchKey}
           placeholder="Projekte durchsuchen…"
           aria-label="Projekte durchsuchen"
+          role="combobox"
+          aria-expanded
+          aria-controls={listId}
+          aria-activedescendant={items.length > 0 ? `${listId}-${highlight}` : undefined}
         />
         <IconButton size="xs" label="Projektliste aktualisieren" className="me-2 mb-1.5" onClick={() => void refreshProjects()}>
           <RefreshCw size={12} />
         </IconButton>
       </div>
 
-      <div ref={listRef} role="listbox" className="max-h-[min(23rem,70vh)] overflow-y-auto px-1 py-1">
+      <div ref={listRef} id={listId} role="listbox" aria-label="Projekte" className="max-h-[min(23rem,70vh)] overflow-y-auto px-1 py-1">
         {items.map((item, index) => {
           const highlighted = index === highlight;
           const common = {
             index,
+            id: `${listId}-${index}`,
             highlighted,
             onHover: () => setHighlight(index),
             onSelect: () => activate(item),
@@ -208,24 +218,10 @@ export function ProjectSwitcherPopover({ open, onClose }: ProjectSwitcherPopover
           if (item.kind === 'create') {
             return <MenuRow key="create" {...common} icon={<Plus className="size-4" />} label="Neues Projekt erstellen" />;
           }
-          if (item.kind === 'all') {
-            return (
-              <MenuRow
-                key="all"
-                {...common}
-                icon={
-                  <CheckBadge>
-                    <Folder className="size-4" />
-                  </CheckBadge>
-                }
-                label="Alle Projekte"
-              />
-            );
-          }
           const entry = item.entry;
           const fromT3 = Boolean(entry.t3Kind);
           const isPinned = fromT3 ? Boolean(entry.t3Pinned) : pinnedSet.has(entry.path.toLowerCase());
-          const isActive = entry.path.toLowerCase() === activeNorm;
+          const isActive = normPath(entry.path) === activeNorm;
           const isTracked = entry.t3Kind === 'tracked';
           const glyph =
             entry.t3Kind === 'scratch' ? (
@@ -243,6 +239,7 @@ export function ProjectSwitcherPopover({ open, onClose }: ProjectSwitcherPopover
               selected={isActive}
               indent={isTracked}
               icon={isActive ? <CheckBadge>{glyph}</CheckBadge> : glyph}
+              userLabel
               label={entry.remoteLabel ? `${entry.title} · ${entry.remoteLabel}` : entry.title}
               trailing={
                 fromT3 ? (
@@ -272,7 +269,10 @@ export function ProjectSwitcherPopover({ open, onClose }: ProjectSwitcherPopover
             onChange={(e) => setNewName(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') void handleCreate();
-              if (e.key === 'Escape') setCreating(false);
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setCreating(false);
+              }
             }}
             placeholder="z. B. meine-neue-app"
           />
@@ -301,8 +301,10 @@ export function ProjectSwitcherPopover({ open, onClose }: ProjectSwitcherPopover
 
 function MenuRow({
   index,
+  id,
   icon,
   label,
+  userLabel,
   title,
   trailing,
   selected,
@@ -312,8 +314,11 @@ function MenuRow({
   onSelect,
 }: {
   index: number;
+  id: string;
   icon: ReactNode;
   label: string;
+  /** The label is a project name, not app text: never translate it. */
+  userLabel?: boolean;
   title?: string;
   trailing?: ReactNode;
   selected?: boolean;
@@ -324,8 +329,9 @@ function MenuRow({
 }) {
   return (
     <div
+      id={id}
       role="option"
-      aria-selected={selected}
+      aria-selected={selected ?? false}
       data-index={index}
       data-highlighted={highlighted}
       title={title}
@@ -334,7 +340,7 @@ function MenuRow({
       className={cn(MENU_ITEM, 'group/item', selected && 'bg-white/[0.06]', indent && 'ps-6')}
     >
       <span className="flex size-4 shrink-0 items-center justify-center">{icon}</span>
-      <span className="min-w-0 flex-1 truncate">{label}</span>
+      <span className="min-w-0 flex-1 truncate" data-no-i18n={userLabel || undefined}>{label}</span>
       {trailing}
     </div>
   );

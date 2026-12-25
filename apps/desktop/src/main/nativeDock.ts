@@ -161,8 +161,6 @@ interface Win32 {
   rect(hwnd: number): { left: number; top: number; right: number; bottom: number } | null;
 }
 
-const SWP_NOSIZE = 0x0001;
-const SWP_NOMOVE = 0x0002;
 const SWP_NOZORDER = 0x0004;
 const SWP_NOACTIVATE = 0x0010;
 const SWP_FRAMECHANGED = 0x0020;

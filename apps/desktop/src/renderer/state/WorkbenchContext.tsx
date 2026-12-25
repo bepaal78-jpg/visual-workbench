@@ -14,10 +14,10 @@ import {
   type DevServerLogEntry,
   type DeviceProfile,
   type InteractionMode,
-  type SurfaceType,
   type UIAnnotation,
   type WorkbenchConfig,
   type WorkbenchStateSnapshot,
+  hotkeyToEventInit,
   translateText,
 } from '@visual-workbench/core';
 import {
@@ -68,91 +68,14 @@ export interface Toast {
   text: string;
 }
 
-export type ChatProviderGroup = 'Claude' | 'Antigravity' | 'Codex';
-
-export interface ChatModelOption {
-  id: string;
-  label: string;
-  shortLabel: string;
-  provider: ChatProviderGroup;
-  reasoningOptions: string[];
-  defaultReasoning: string;
-}
-
-export const CHAT_MODELS: ChatModelOption[] = [
-  {
-    id: 'claude-opus-5-5',
-    label: 'Claude Opus 5.5',
-    shortLabel: 'Opus 5.5',
-    provider: 'Claude',
-    reasoningOptions: ['low', 'medium', 'high', 'xhigh', 'max', 'ultrathink'],
-    defaultReasoning: 'high',
-  },
-  {
-    id: 'claude-sonnet-5-5',
-    label: 'Claude Sonnet 5.5',
-    shortLabel: 'Sonnet 5.5',
-    provider: 'Claude',
-    reasoningOptions: ['low', 'medium', 'high', 'xhigh', 'max', 'ultrathink'],
-    defaultReasoning: 'high',
-  },
-  {
-    id: 'claude-fable-5-2',
-    label: 'Claude Fable 5.2',
-    shortLabel: 'Fable 5.2',
-    provider: 'Claude',
-    reasoningOptions: ['low', 'medium', 'high', 'xhigh', 'max', 'ultrathink'],
-    defaultReasoning: 'medium',
-  },
-  {
-    id: 'claude-haiku-5-5',
-    label: 'Claude Haiku 5.5',
-    shortLabel: 'Haiku 5.5',
-    provider: 'Claude',
-    reasoningOptions: ['low', 'medium', 'high', 'xhigh', 'max', 'ultrathink'],
-    defaultReasoning: 'medium',
-  },
-  {
-    id: 'gemini-4-hydrogen',
-    label: 'Gemini 4 Hydrogen',
-    shortLabel: 'Hydrogen',
-    provider: 'Antigravity',
-    reasoningOptions: ['low', 'medium', 'high', 'xhigh'],
-    defaultReasoning: 'high',
-  },
-  {
-    id: 'gemini-4-neon',
-    label: 'Gemini 4 Neon',
-    shortLabel: 'Neon',
-    provider: 'Antigravity',
-    reasoningOptions: ['low', 'medium', 'high', 'xhigh'],
-    defaultReasoning: 'high',
-  },
-  {
-    id: 'gemini-4-carbon',
-    label: 'Gemini 4 Carbon',
-    shortLabel: 'Carbon',
-    provider: 'Antigravity',
-    reasoningOptions: ['low', 'medium', 'high'],
-    defaultReasoning: 'high',
-  },
-  {
-    id: 'gpt-6-luna',
-    label: 'GPT-6 Luna',
-    shortLabel: 'GPT-6 Luna',
-    provider: 'Codex',
-    reasoningOptions: ['low', 'medium', 'high', 'xhigh', 'max'],
-    defaultReasoning: 'medium',
-  },
-];
-
 interface WorkbenchContextValue {
   api: WorkbenchApi;
   isBridge: boolean;
   isElectron: boolean;
   state: WorkbenchStateSnapshot | null;
   loadError: string | null;
-  logs: DevServerLogEntry[];
+  /** Try to load the initial snapshot again (after `loadError`). */
+  retryLoad: () => void;
   chat: ChatMessage[];
   /** Live mirror of T3 Code (null until loaded / without T3). */
   t3Sync: T3SyncState | null;
@@ -220,6 +143,8 @@ interface WorkbenchContextValue {
 }
 
 const WorkbenchContext = createContext<WorkbenchContextValue | null>(null);
+/** Dev-server log lines change many times a second, so only their readers subscribe to them. */
+const WorkbenchLogsContext = createContext<DevServerLogEntry[]>([]);
 
 function upsertMessage(list: ChatMessage[], msg: ChatMessage): ChatMessage[] {
   const idx = list.findIndex((m) => m.id === msg.id);
@@ -283,9 +208,10 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   const windowSize = useWindowSize();
   const screenFormat = screenFormatOf(window.screen?.width || windowSize.width, window.screen?.height || windowSize.height);
   const uiLanguage = state?.config.language;
+  const loaded = state !== null;
   useEffect(() => {
-    if (state) applyUiLanguage(uiLanguage);
-  }, [Boolean(state), uiLanguage]);
+    if (loaded) applyUiLanguage(uiLanguage);
+  }, [loaded, uiLanguage]);
   const layoutMode = state?.config.layoutMode ?? 'auto';
   const resolvedLayout: ResolvedLayout =
     layoutMode === 'ultrawide_21_9'
@@ -294,13 +220,52 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
         ? 'standard_16_9'
         : autoLayoutFor(windowSize.width, windowSize.height);
 
+  // ---- toasts --------------------------------------------------------------
+  const dismissToast = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
+  const notify = useCallback(
+    (tone: Toast['tone'], text: string) => {
+      const id = ++toastSeq.current;
+      // Electron wraps main-process errors ("Error invoking remote method 'x': Error: …"): show only the message.
+      text = text.replace(/Error invoking remote method '[^']+': (?:Error: )?/g, '');
+      // ToastItem owns the auto-dismiss timer (one timer per toast, cleared on unmount).
+      setToasts((t) => [...t.slice(-3), { id, tone, text }]);
+    },
+    [],
+  );
+
+  const run = useCallback(
+    async <T,>(label: string, fn: () => Promise<T>): Promise<T | null> => {
+      try {
+        return await fn();
+      } catch (e) {
+        const msg = (e instanceof Error ? e.message : String(e)).replace(/Error invoking remote method '[^']+': (?:Error: )?/g, '');
+        console.error(`[workbench] ${label}`, e);
+        // Translate both halves on their own: the combined string matches no dictionary entry.
+        notify('error', `${translateText(label)}: ${translateText(msg)}`);
+        return null;
+      }
+    },
+    [notify],
+  );
+
   // ---- bootstrap + subscriptions -------------------------------------------
+  const loadState = useCallback(
+    () =>
+      api.getState().then(
+        // A pushed snapshot may have arrived in the meantime; that one is newer.
+        (s) => setState((prev) => prev ?? s),
+        (e: unknown) => setLoadError(e instanceof Error ? e.message : String(e)),
+      ),
+    [api],
+  );
+  const retryLoad = useCallback(() => {
+    setLoadError(null);
+    void loadState();
+  }, [loadState]);
+
   useEffect(() => {
     let alive = true;
-    api
-      .getState()
-      .then((s) => alive && setState(s))
-      .catch((e: unknown) => alive && setLoadError(e instanceof Error ? e.message : String(e)));
+    void loadState();
     api
       .getLogs()
       .then((l) => alive && setLogs(l.slice(-MAX_LOGS)))
@@ -320,10 +285,11 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       .then((s) => alive && setT3Embed(s))
       .catch(() => undefined);
     const offEmbed = api.onT3EmbedChanged?.((s) => setT3Embed(s)) ?? (() => undefined);
-    // Workbench shortcuts pressed while the embedded T3 UI has keyboard focus (webviews swallow keys).
+    // Workbench shortcuts pressed while the T3 UI or a preview has keyboard focus (webviews swallow keys).
     const offEmbedKey =
       api.onT3EmbedShortcut?.((combo) => {
-        if (combo === 'ctrl+j') window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', ctrlKey: true, bubbles: true }));
+        const init = hotkeyToEventInit(combo);
+        if (init) window.dispatchEvent(new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true }));
       }) ?? (() => undefined);
 
     const offState = api.onStateChanged((s) => setState(s));
@@ -369,35 +335,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       offEmbed();
       offEmbedKey();
     };
-  }, [api]);
-
-  // ---- toasts --------------------------------------------------------------
-  const dismissToast = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
-  const notify = useCallback(
-    (tone: Toast['tone'], text: string) => {
-      const id = ++toastSeq.current;
-      // Electron wraps main-process errors ("Error invoking remote method 'x': Error: …"): show only the message.
-      text = text.replace(/Error invoking remote method '[^']+': (?:Error: )?/g, '');
-      // ToastItem owns the auto-dismiss timer (one timer per toast, cleared on unmount).
-      setToasts((t) => [...t.slice(-3), { id, tone, text }]);
-    },
-    [],
-  );
-
-  const run = useCallback(
-    async <T,>(label: string, fn: () => Promise<T>): Promise<T | null> => {
-      try {
-        return await fn();
-      } catch (e) {
-        const msg = (e instanceof Error ? e.message : String(e)).replace(/Error invoking remote method '[^']+': (?:Error: )?/g, '');
-        console.error(`[workbench] ${label}`, e);
-        // Translate both halves on their own: the combined string matches no dictionary entry.
-        notify('error', `${translateText(label)}: ${translateText(msg)}`);
-        return null;
-      }
-    },
-    [notify],
-  );
+  }, [api, loadState, notify]);
 
   // ---- actions -------------------------------------------------------------
   const updateConfig = useCallback(
@@ -413,29 +351,38 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     [api, run],
   );
 
+  /** Optimistic changes the main process refused: show what is really stored. */
+  const restoreAnnotations = useCallback(async () => {
+    const fresh = await api.getState().catch(() => null);
+    if (fresh) setState(fresh);
+  }, [api]);
+
   const updateAnnotation = useCallback(
     async (id: string, patch: Partial<UIAnnotation>) => {
       // optimistic update for snappy checkboxes / inline edits
       setState((s) =>
         s ? { ...s, annotations: s.annotations.map((a) => (a.id === id ? { ...a, ...patch, id } : a)) } : s,
       );
-      await run('Markierung aktualisieren', () => api.updateAnnotation(id, patch));
+      const saved = await run('Markierung aktualisieren', () => api.updateAnnotation(id, patch));
+      if (saved === null) await restoreAnnotations();
     },
-    [api, run],
+    [api, restoreAnnotations, run],
   );
 
   const deleteAnnotation = useCallback(
     async (id: string) => {
       setState((s) => (s ? { ...s, annotations: s.annotations.filter((a) => a.id !== id) } : s));
-      await run('Markierung löschen', () => api.deleteAnnotation(id));
+      const deleted = await run('Markierung löschen', () => api.deleteAnnotation(id));
+      if (deleted === null) await restoreAnnotations();
     },
-    [api, run],
+    [api, restoreAnnotations, run],
   );
 
   const retryT3Embed = useCallback(async () => {
-    const next = await api.retryT3Embed?.();
+    if (!api.retryT3Embed) return;
+    const next = await run('Chat laden', () => api.retryT3Embed!());
     if (next) setT3Embed(next);
-  }, [api]);
+  }, [api, run]);
 
   const sendToChat = useCallback(
     async ({ content, annotationIds }: { content: string; annotationIds: string[] }) => {
@@ -494,11 +441,14 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   const sendAnnotationsToOpenChat = useCallback(
     async (annotationIds?: string[], extraText = '') => {
       if (!api.sendAnnotationsToOpenChat) return sendSelectedAnnotations(extraText);
+      let timeout: number | undefined;
       const res = await run('An den Chat senden', () =>
         Promise.race([
           api.sendAnnotationsToOpenChat!({ ...(annotationIds?.length ? { annotationIds } : {}), ...(extraText ? { extraText } : {}) }),
-          new Promise<never>((_, rej) => setTimeout(() => rej(new Error('Zeitüberschreitung beim Senden (25 s)')), 25_000)),
-        ]),
+          new Promise<never>((_, reject) => {
+            timeout = window.setTimeout(() => reject(new Error('Zeitüberschreitung beim Senden (25 s)')), 25_000);
+          }),
+        ]).finally(() => window.clearTimeout(timeout)),
       );
       if (!res) return false;
       if (!res.ok) {
@@ -601,68 +551,134 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   );
   const allMobileProfiles = useMemo(() => [...BUILTIN_MOBILE_PRESETS, ...customDevices], [customDevices]);
 
-  const value: WorkbenchContextValue = {
-    api,
-    isBridge,
-    isElectron,
-    state,
-    loadError,
-    logs,
-    chat,
-    t3Sync,
-    t3Embed,
-    retryT3Embed,
-    selectChatThread,
-    windowWidth: windowSize.width,
-    resolvedLayout,
-    screenFormat,
-    ultrawideArrangement,
-    setUltrawideArrangement,
-    interactionMode,
-    setInteractionMode,
-    toggleInteractionMode,
-    bottomTab,
-    setBottomTab,
-    flashAnnotationId,
-    focusAnnotation,
-    annotationFocus,
-    customDevices,
-    addCustomDevice,
-    removeCustomDevice,
-    allMobileProfiles,
-    splitZoomFactor,
-    setSplitZoomFactor,
-    chatModel,
-    setChatModel,
-    chatReasoning,
-    setChatReasoning,
-    newChatThread,
-    toasts,
-    notify,
-    dismissToast,
-    run,
-    updateConfig,
-    addAnnotation,
-    updateAnnotation,
-    deleteAnnotation,
-    sendToChat,
-    sendSelectedAnnotations,
-    sendAnnotationsToOpenChat,
-    applyProjectFollow,
-    openProjectDialog,
-    openProjectPath,
-    createNewProject,
-    refreshProjects,
-    selectTarget,
-  };
+  // Memoised: without it every log line would re-render each panel.
+  const value = useMemo<WorkbenchContextValue>(
+    () => ({
+      api,
+      isBridge,
+      isElectron,
+      state,
+      loadError,
+      retryLoad,
+      chat,
+      t3Sync,
+      t3Embed,
+      retryT3Embed,
+      selectChatThread,
+      windowWidth: windowSize.width,
+      resolvedLayout,
+      screenFormat,
+      ultrawideArrangement,
+      setUltrawideArrangement,
+      interactionMode,
+      setInteractionMode,
+      toggleInteractionMode,
+      bottomTab,
+      setBottomTab,
+      flashAnnotationId,
+      focusAnnotation,
+      annotationFocus,
+      customDevices,
+      addCustomDevice,
+      removeCustomDevice,
+      allMobileProfiles,
+      splitZoomFactor,
+      setSplitZoomFactor,
+      chatModel,
+      setChatModel,
+      chatReasoning,
+      setChatReasoning,
+      newChatThread,
+      toasts,
+      notify,
+      dismissToast,
+      run,
+      updateConfig,
+      addAnnotation,
+      updateAnnotation,
+      deleteAnnotation,
+      sendToChat,
+      sendSelectedAnnotations,
+      sendAnnotationsToOpenChat,
+      applyProjectFollow,
+      openProjectDialog,
+      openProjectPath,
+      createNewProject,
+      refreshProjects,
+      selectTarget,
+    }),
+    [
+      api,
+      isBridge,
+      isElectron,
+      state,
+      loadError,
+      retryLoad,
+      chat,
+      t3Sync,
+      t3Embed,
+      retryT3Embed,
+      selectChatThread,
+      windowSize.width,
+      resolvedLayout,
+      screenFormat,
+      ultrawideArrangement,
+      setUltrawideArrangement,
+      interactionMode,
+      setInteractionMode,
+      toggleInteractionMode,
+      bottomTab,
+      setBottomTab,
+      flashAnnotationId,
+      focusAnnotation,
+      annotationFocus,
+      customDevices,
+      addCustomDevice,
+      removeCustomDevice,
+      allMobileProfiles,
+      splitZoomFactor,
+      setSplitZoomFactor,
+      chatModel,
+      setChatModel,
+      chatReasoning,
+      setChatReasoning,
+      newChatThread,
+      toasts,
+      notify,
+      dismissToast,
+      run,
+      updateConfig,
+      addAnnotation,
+      updateAnnotation,
+      deleteAnnotation,
+      sendToChat,
+      sendSelectedAnnotations,
+      sendAnnotationsToOpenChat,
+      applyProjectFollow,
+      openProjectDialog,
+      openProjectPath,
+      createNewProject,
+      refreshProjects,
+      selectTarget,
+    ],
+  );
 
-  return <WorkbenchContext.Provider value={value}>{children}</WorkbenchContext.Provider>;
+  return (
+    <WorkbenchContext.Provider value={value}>
+      <WorkbenchLogsContext.Provider value={logs}>{children}</WorkbenchLogsContext.Provider>
+    </WorkbenchContext.Provider>
+  );
 }
 
 export function useWorkbench(): WorkbenchContextValue {
   const ctx = useContext(WorkbenchContext);
   if (!ctx) throw new Error('useWorkbench must be used inside <WorkbenchProvider>');
   return ctx;
+}
+
+/** Log lines of the dev server (newest last). */
+export function useWorkbenchLogs(): DevServerLogEntry[] {
+  return useContext(WorkbenchLogsContext);
 }
 
 /** Same as useWorkbench but asserts the initial snapshot has loaded. */
@@ -674,8 +690,4 @@ export function useWorkbenchState(): WorkbenchContextValue & { state: WorkbenchS
 
 export function resolveMobileProfile(profiles: DeviceProfile[], id: string): DeviceProfile {
   return profiles.find((p) => p.id === id) ?? profiles[0] ?? BUILTIN_MOBILE_PRESETS[0]!;
-}
-
-export function surfaceLabel(surface: SurfaceType): string {
-  return surface === 'desktop' ? 'Desktop' : 'Handy';
 }

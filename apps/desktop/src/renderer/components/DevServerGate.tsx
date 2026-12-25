@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, RotateCw, ScrollText } from 'lucide-react';
-import { useWorkbenchState } from '../state/WorkbenchContext';
+import { AlertTriangle, Bot, RotateCw, ScrollText } from 'lucide-react';
+import { useWorkbenchLogs, useWorkbenchState } from '../state/WorkbenchContext';
+import { FRAMEWORK_LABELS } from '../lib/format';
 import { Button, EmptyState } from './ui';
 
 /** Local dev URL (localhost / 127.0.0.1) – only those depend on the dev server being up. */
@@ -15,12 +16,31 @@ export function useDevServerGate(url: string): boolean {
   return Boolean(url) && isLocalDevUrl(url) && (st === 'starting' || st === 'error');
 }
 
+/** Sends the dev server's error + last error lines to the chat on the left. */
+export function useSendDevErrorToAi(): () => Promise<void> {
+  const { state, sendToChat, notify } = useWorkbenchState();
+  const logs = useWorkbenchLogs();
+  const { devServer, config } = state;
+  return async () => {
+    const lines = logs.filter((l) => l.isError).slice(-30).map((l) => l.text).join('\n');
+    const content = [
+      `Der Dev-Server (${FRAMEWORK_LABELS[devServer.framework]}, \`${devServer.command || config.devCommand || '?'}\`) meldet einen Fehler.`,
+      devServer.errorMessage ? `\nFehlermeldung:\n${devServer.errorMessage}` : '',
+      lines ? `\nLetzte Fehler-Logs:\n\`\`\`\n${lines}\n\`\`\`` : '',
+      '\nBitte analysiere die Ursache, behebe sie und prüfe danach Desktop & Handy.',
+    ].join('');
+    const ok = await sendToChat({ content, annotationIds: [] });
+    if (ok) notify('ok', 'Fehler an den Chat gesendet.');
+  };
+}
+
 /**
  * Shown instead of a white preview while the dev server starts (elapsed time + live log line) or
  * after it crashed (reason + restart). The preview appears by itself once the page answers.
  */
 export function DevServerGate({ compact = false }: { compact?: boolean }) {
-  const { api, state, run, logs, setBottomTab } = useWorkbenchState();
+  const { api, state, run, setBottomTab } = useWorkbenchState();
+  const logs = useWorkbenchLogs();
   const { devServer } = state;
   const [startedAt, setStartedAt] = useState(() => Date.now());
   const [now, setNow] = useState(() => Date.now());
@@ -31,6 +51,9 @@ export function DevServerGate({ compact = false }: { compact?: boolean }) {
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [devServer.status, devServer.command]);
+
+  const sendErrorToAi = useSendDevErrorToAi();
+  const installing = devServer.phase === 'installing';
 
   const lastLine =
     [...logs]
@@ -53,8 +76,11 @@ export function DevServerGate({ compact = false }: { compact?: boolean }) {
         description={devServer.errorMessage ?? 'Der Prozess wurde unerwartet beendet.'}
         action={
           <>
-            <Button variant="primary" size="xs" icon={<RotateCw size={11} />} onClick={() => void run('Dev-Server starten', () => api.startDev())}>
+            <Button variant="primary" size="xs" icon={<RotateCw size={11} />} onClick={() => void run('Dev-Server neu starten', () => api.restartDev())}>
               Neu starten
+            </Button>
+            <Button size="xs" icon={<Bot size={11} />} onClick={() => void sendErrorToAi()}>
+              Fehler an KI senden
             </Button>
             {showLogs}
           </>
@@ -68,11 +94,13 @@ export function DevServerGate({ compact = false }: { compact?: boolean }) {
     <EmptyState
       className={compact ? 'p-3' : undefined}
       icon={<RotateCw size={18} className="animate-spin" />}
-      title={`Dev-Server startet … ${secs} s`}
+      title={installing ? `Pakete werden installiert … ${secs} s` : `Dev-Server startet … ${secs} s`}
       description={
         <>
           <span className="block">
-            {secs > 20
+            {installing
+              ? 'Fehlende Pakete werden einmalig installiert, danach startet der Dev-Server von selbst.'
+              : secs > 20
               ? 'Erster Start kompiliert einmal – danach laufen Änderungen per Hot-Reload ohne Build.'
               : 'Vorschau erscheint automatisch, sobald die Seite antwortet.'}
           </span>

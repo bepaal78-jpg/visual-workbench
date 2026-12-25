@@ -55,10 +55,6 @@ export const ANNOTATION_STATUS_TONE: Record<AnnotationStatus, Tone> = {
   resolved: 'ok',
 };
 
-export function annotationTag(a: Pick<UIAnnotation, 'id'>): string {
-  return `[${a.id}]`;
-}
-
 export function annotationTone(a: Pick<UIAnnotation, 'author' | 'surface'>): Tone {
   if (a.author === 'ai') return 'ai';
   return a.surface === 'desktop' ? 'accent' : 'ok';
@@ -66,6 +62,11 @@ export function annotationTone(a: Pick<UIAnnotation, 'author' | 'surface'>): Ton
 
 export function basename(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+}
+
+/** Same folder? Compare paths without trailing slashes and case. */
+export function normPath(path: string): string {
+  return path.replace(/[\\/]+$/, '').toLowerCase();
 }
 
 export function formatTime(iso: string | null | undefined): string {

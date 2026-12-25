@@ -4,17 +4,19 @@
  */
 import { spawn } from 'node:child_process';
 import { appendFileSync, existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync, promises as fs } from 'node:fs';
-import { createRequire } from 'node:module';
+import { gzipSync } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { setLanguage, tr } from '@visual-workbench/core';
-import type { AiActivityInfo, AiActivityStep, DevServerLogEntry, DevServerState, EnsureDevResult, InteractPayload, KnownProjectEntry, WorkbenchServerInput, PreviewSurfaceState, RemoteProjectInfo, SurfaceType, SurfaceViewInfo, UIAnnotation, WorkbenchRpcApi, WorkbenchStateSnapshot } from '@visual-workbench/core';
+import { forwardedHotkey, PREVIEW_FORWARDED_HOTKEYS, setLanguage, tr, type WorkbenchHotkeyId } from '@visual-workbench/core';
+import type { AiActivityInfo, DevServerLogEntry, DevServerState, EnsureDevResult, InteractPayload, KnownProjectEntry, WorkbenchServerInput, PreviewSurfaceState, RemoteProjectInfo, SurfaceType, SurfaceViewInfo, UIAnnotation, WorkbenchRpcApi, WorkbenchStateSnapshot } from '@visual-workbench/core';
+import { sameOrigin, visibleBounds } from './originCheck.js';
 import { PerfMonitor } from './perf.js';
 import { Supervisor } from './supervisor.js';
 import { T3Activity } from './t3Activity.js';
 import { AnnotationRunTracker } from './annotationRunTracker.js';
-import { AI_CLEAR_SCRIPT, type AiDrawPayload } from './aiOverlay.js';
-import { frameworkHasHmr, isLocalPreviewUrl, shouldForceReloadAfterEdit } from './previewRecovery.js';
+import { AI_CLEAR_SCRIPT } from './aiOverlay.js';
+import { AiEditShow } from './aiEditShow.js';
+import { frameworkHasHmr, isLocalPreviewUrl } from './previewRecovery.js';
 import { diffFolders, sourceRootOf } from './versionDiff.js';
 import { isInsideDir, mergeKnownProjects, normProjectPath, readMirrorSidecars } from './knownProjects.js';
 import { defaultWindowsShortcutDirs, syncExeIcon, syncWindowsShortcutIcons } from './winShortcuts.js';
@@ -96,6 +98,7 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     { findSshEnvironment, listSshEnvironments, setExtraSshEnvironmentsFile, listT3SshEnvironments },
     handoff,
     adbDeploy,
+    adbConnect,
     adbStreamMod,
     versionsMod,
     { McpConnector },
@@ -124,6 +127,7 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
       import('./t3Environments.js'),
       import('./chatHandoff.js'),
       import('./adbDeploy.js'),
+    import('./adbConnect.js'),
       import('./adbStream.js'),
       import('./versions.js'),
       import('./mcpConnect.js'),
@@ -251,7 +255,6 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
   const nativeDockFile = path.join(app.getPath('userData'), 'native-docked.json');
   type ResolveFn = NonNullable<ConstructorParameters<typeof adapters.DevServerManager>[0]>['resolveCommand'];
   let remoteDevCommand: NonNullable<ResolveFn> = () => null;
-  /** A restart (stop → start) is in progress: the project must not switch in between (project follow). */
   const dev = new adapters.DevServerManager({
     resolveCommand: (command, ctx) => {
       const m = /^\s*wb-serve(?:\s+([\s\S]*))?$/.exec(command);
@@ -270,6 +273,26 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
   });
   /** Extra split views (marked by their user agent when they attach) – never MCP/annotation surfaces. */
   const splitGuests = new Set<number>();
+  /** Embedded pages swallow key presses: hand Workbench shortcuts back to the window that shows them. */
+  const forwardHotkeys = (guest: Electron.WebContents, host: Electron.WebContents, ids: readonly WorkbenchHotkeyId[]): void => {
+    guest.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown') return;
+      const hit = forwardedHotkey(
+        { key: input.key, ctrlKey: input.control, metaKey: input.meta, altKey: input.alt, shiftKey: input.shift },
+        store.getConfig().hotkeys,
+        ids,
+      );
+      if (!hit) return;
+      event.preventDefault();
+      if (input.isAutoRepeat) return;
+      // Only previews can be reloaded or themed in a detached panel window; the rest lives in the main window.
+      const local = hit.id === 'reloadPreviews' || hit.id === 'toggleDarkPreview' || hit.id === 'toggleAnnotate';
+      const main = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null;
+      const target = local || !main ? host : main;
+      if (hit.id.startsWith('focus')) target.focus();
+      if (!target.isDestroyed()) target.send(IPC_CHANNELS.T3_EMBED_SHORTCUT, hit.combo);
+    });
+  };
   const preview = new PreviewController({
     getMainWindow: () => mainWindow,
     store,
@@ -296,7 +319,7 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
       if (gaveUp) send(IPC_CHANNELS.PREVIEW_REMOUNT_EVENT, { surface, reason });
     },
     // A hot full reload wiped the AI pointer: show the last edit again on the new page.
-    onPageShown: (surface) => redrawAiStep(surface),
+    onPageShown: (surface) => editShow.pageShown(surface),
   });
 
   const send = (channel: string, payload: unknown): void => {
@@ -423,6 +446,39 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
   // Which version the previews show (shared by all windows and the AI over MCP).
   let versionView: VersionViewState = { active: null, compare: null };
   let uiContext: WorkbenchUiContext = { layout: 'unknown', view: 'unknown', hiddenPanels: [], interactionMode: 'interact' };
+  /**
+   * The AI needs this preview: a hidden one is squeezed to nothing (wrong screenshots, clicks into the
+   * void) or already unloaded. Shows it first and waits until its page is there.
+   */
+  const ensureShown = async (surface: SurfaceType): Promise<void> => {
+    const snap = store.getSnapshot();
+    if (surface === 'mobile' && snap.config.mobileBridgeMode === 'adb') return;
+    if (detachedWindows.has(surface) || !mainWindow || mainWindow.isDestroyed()) return;
+    const host = mainWindow.webContents;
+    const usable = (): Promise<boolean> =>
+      host
+        .executeJavaScript(
+          `(()=>{const w=document.querySelector('webview[data-surface="${surface}"]');if(!w)return false;return !w.closest('.invisible')&&w.offsetWidth>=150})()`,
+          false,
+        )
+        .catch(() => true) as Promise<boolean>;
+    if (await usable()) return;
+    const url = surface === 'mobile' ? snap.mobileCurrentUrl || snap.config.mobileUrl || snap.devServer.mobileUrl : snap.desktopCurrentUrl || snap.config.desktopUrl || snap.devServer.desktopUrl;
+    if (!url || nativeDock?.getState().wanted) return; // nothing to show there
+    send(IPC_CHANNELS.UI_SHOW_SURFACE_EVENT, surface);
+    const until = Date.now() + 8000;
+    let shown = false;
+    while (Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 100));
+      shown ||= await usable();
+      const wc = shown ? preview.findWebContents(surface) : null;
+      if (wc && !wc.isDestroyed() && !wc.isLoading() && /^(https?|file):/.test(wc.getURL())) {
+        await new Promise((r) => setTimeout(r, 250)); // the page re-lays out at its new width
+        return;
+      }
+    }
+    log(`AI needs the ${surface} preview, but it did not appear`);
+  };
   const rpcApi: WorkbenchRpcApi = {
     getState: async () => ({
       ...store.getSnapshot(),
@@ -436,22 +492,30 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     }),
     // MCP calls = the AI looks at / operates the preview: show it like Claude's desktop control (no tokens).
     capture: async (surface, includeAnnotations, maxWidth) => {
+      await ensureShown(surface);
       const res = await preview.capture(surface, includeAnnotations ?? false, maxWidth);
       void preview.showAiPointer(surface, { action: 'look', label: 'Sieht sich die Ansicht an' });
       return res;
     },
     inspect: async (surface) => {
+      await ensureShown(surface);
       const res = await preview.inspect(surface);
       void preview.showAiPointer(surface, { action: 'look', label: 'Liest die Seitenstruktur' });
       return res;
     },
-    interact: (payload) => preview.interact(payload, { ai: true }),
+    interact: async (payload) => {
+      if (payload.action !== 'switch_device' && payload.action !== 'rotate') await ensureShown(payload.surface);
+      return preview.interact(payload, { ai: true });
+    },
     getAnnotations: async (statusFilter) => store.getAnnotations(statusFilter ?? 'all'),
     addAiAnnotation: async (payload) => {
-      const thumbnailDataUrl = await preview.captureCrop(payload.surface, payload.rect).catch(() => null);
+      if (payload.target) await ensureShown(payload.surface);
+      const rect = payload.target ? await preview.locate(payload.surface, payload.target) : payload.rect;
+      if (!rect) throw new Error('rect oder target fehlt');
+      const thumbnailDataUrl = await preview.captureCrop(payload.surface, rect).catch(() => null);
       const created = store.addAnnotation({
         surface: payload.surface,
-        rect: payload.rect,
+        rect,
         comment: payload.comment,
         author: 'ai',
         selectedForPrompt: false,
@@ -477,7 +541,11 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
       }
       return updated;
     },
-    waitForReload: (timeoutMs) => dev.waitForReload(timeoutMs ?? 5000),
+    waitForReload: async (timeoutMs) => {
+      const res = await dev.waitForReload(timeoutMs ?? 5000);
+      if (res.reloaded) await preview.settled();
+      return res;
+    },
   };
 
   const rpcTokens = new RpcTokens();
@@ -600,10 +668,10 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     // Windows argv quoting: backslashes double only before a quote or the closing quote.
     const q = (a: string): string =>
       /[\s"]/.test(a) ? `"${a.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"` : a;
-    // base64: no quoting issues on the way through cmd.exe → ssh → remote shell.
-    const b64 = Buffer.from(script, 'utf8').toString('base64');
+    // base64: no quoting issues on the way through cmd.exe → ssh → remote shell. gzip: cmd.exe cuts at 8191 characters.
+    const b64 = gzipSync(Buffer.from(script, 'utf8'), { level: 9 }).toString('base64');
     return {
-      command: [q(sshExecutable()), ...args.map(q), `"echo ${b64} | base64 -d | bash"`].join(' '),
+      command: [q(sshExecutable()), ...args.map(q), `"echo ${b64} | base64 -d | gunzip | bash"`].join(' '),
       note: `Dev-Server läuft dauerhaft auf ${env.label} (${dir}), Port ${port} per SSH-Tunnel${why}.`,
     };
   };
@@ -722,7 +790,6 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
       if (wanted && !nativeChatWasShown) t3sync.historyRequested();
       nativeChatWasShown = wanted;
     },
-    onShortcut: (combo) => send(IPC_CHANNELS.T3_EMBED_SHORTCUT, combo),
     onThreadShown: (threadId, environmentId, initial) => void followT3Thread(threadId, environmentId, initial === true),
     listEnvironments: () => listSshEnvironments(),
     log,
@@ -738,23 +805,12 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
   // Read from T3's own database on every (throttled) write – no tokens, no CLI, nothing while idle.
   const aiThumbs = new Map<string, string>();
   let lastThumbAt = 0;
-  let aiClearTimer: NodeJS.Timeout | null = null;
   const activity = new T3Activity({
     projectRoots: () => [store.getConfig().projectPath ?? ''],
     projectThreadIds: () => t3sync.getState().threads.map((t) => t.threadId),
     onChange: (info, fresh) => {
       send(IPC_CHANNELS.AI_ACTIVITY_EVENT, info);
-      if (aiClearTimer) {
-        clearTimeout(aiClearTimer);
-        aiClearTimer = null;
-      }
-      const edit = fresh.filter((st) => st.kind === 'edit' || st.kind === 'write').pop();
-      // Only edits are drawn on the page; commands/tests show in the toolbar chip only.
-      if (edit) void showAiStep(edit);
-      if (!info.running) {
-        // Run over (or a single remote change): let the frame fade, then remove pointer + frame.
-        aiClearTimer = setTimeout(() => void preview.clearAiActivity(AI_CLEAR_SCRIPT), 12_000);
-      }
+      for (const step of fresh) editShow.add(step);
     },
     log,
   });
@@ -762,80 +818,37 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
   let onT3DbChange: () => void = () => activity.poll();
   currentAiActivity = () => activity.getInfo();
 
-  /** Last drawn edit: re-shown after a hot full reload wiped the page (see onPageShown). */
-  let lastAiDraw: { payload: AiDrawPayload; at: number } | null = null;
-  let aiDrawSeq = 0;
-  function redrawAiStep(surface: SurfaceType): void {
-    if (!lastAiDraw || Date.now() - lastAiDraw.at > 10_000) return;
-    // Mutations of the fresh page are its own first render, not the edit: locate by content only.
-    void preview.drawAiActivity(surface, { ...lastAiDraw.payload, since: Date.now() + 60_000 });
-  }
+  /** Every UI edit appears in both live previews while the AI goes on working. */
+  const editShow = new AiEditShow({
+    root: () => store.getConfig().projectPath ?? null,
+    surfaces: () => {
+      const views = describeSurfaces();
+      // Live project page, or another local page (e.g. a static file server); never frozen versions or foreign websites.
+      return (['desktop', 'mobile'] as const).filter(
+        (s) => !views || views[s].shows === 'live' || (views[s].shows === 'other' && isLocalPreviewUrl(views[s].url ?? '')),
+      );
+    },
+    draw: (surface, payload) => preview.drawAiActivity(surface, payload),
+    hasHmr: () => frameworkHasHmr(dev.getState().framework),
+    reload: (surface) => preview.reloadLive(surface),
+    clear: () => void preview.clearAiActivity(AI_CLEAR_SCRIPT),
+    onShown: (step, surfaces) => {
+      if (surfaces.includes('desktop') && step.status === 'completed') void captureStepThumb(step.id);
+    },
+  });
 
-  /** Move the AI cursor + highlight to the edited region; nothing when it can't be located. */
-  async function showAiStep(step: AiActivityStep): Promise<void> {
-    const at = Date.parse(step.at) || Date.now();
-    const isEdit = step.kind === 'edit' || step.kind === 'write';
-    const frags = step.fragments ?? [];
-    // Nothing locatable yet (edit still running, diff not written): keep the current pointer as is.
-    if (!isEdit || !frags.length) return;
-    const seq = ++aiDrawSeq;
-    const selectors = frags.filter((f) => f.startsWith('css:')).map((f) => f.slice(4));
-    // Edits: pointer + soft highlight of the changed element with a short "KI · file" label, so the
-    // user sees WHAT changed; when the change can't be located, nothing is shown (no stray pointer).
-    const payload: AiDrawPayload = {
-      label: step.file ? `KI · ${path.basename(step.file)}${selectors[0] ? ` · ${selectors[0]}` : ''}` : '',
-      texts: frags.filter((f) => !f.startsWith('.') && !f.startsWith('css:')),
-      classes: frags.filter((f) => f.startsWith('.')).map((f) => f.slice(1)),
-      selectors,
-      since: at - 600,
-      frame: true,
-      onlyIfFound: true,
-    };
-    if (isEdit) lastAiDraw = { payload, at: Date.now() };
-    const surfaces = describeSurfaces();
-    let drawnDesktop = false;
-    for (const surface of ['desktop', 'mobile'] as const) {
-      if (surfaces) {
-        const s = surfaces[surface];
-        // Live project page, or another local page (e.g. a static file server);
-        // never on frozen versions or foreign websites.
-        const local = isLocalPreviewUrl(s.url ?? '');
-        if (!(s.shows === 'live' || (s.shows === 'other' && local))) continue;
-      }
-      if (isEdit && step.status === 'completed') {
-        // Give HMR ~450 ms to patch the changed area in place before checking.
-        const wait = Math.max(0, at + 450 - Date.now());
-        if (wait) await new Promise((r) => setTimeout(r, wait));
-      }
-      if (seq !== aiDrawSeq) return; // a newer edit took over
-      let res = await preview.drawAiActivity(surface, payload);
-      // Only force-reload after a completed edit when the framework has no HMR (never interrupt Vite/Next/React HMR).
-      if (isEdit && res && shouldForceReloadAfterEdit(dev.getState().framework, step.status, res.found)) {
-        preview.reloadLive(surface);
-        await new Promise((r) => setTimeout(r, 900));
-        res = await preview.drawAiActivity(surface, payload);
-      } else if (isEdit) {
-        for (const delay of [800, 1800]) {
-          if (!res || res.found) break;
-          await new Promise((r) => setTimeout(r, delay));
-          if (seq !== aiDrawSeq) return;
-          res = await preview.drawAiActivity(surface, payload);
-        }
-      }
-      if (surface === 'desktop' && res) drawnDesktop = true;
-    }
-    // Step timeline thumbnail (small, at most one every 2.5 s).
-    if (drawnDesktop && isEdit && step.status === 'completed' && Date.now() - lastThumbAt > 2500) {
-      lastThumbAt = Date.now();
-      try {
-        const cap = await preview.capture('desktop', false, 320, true);
-        const dataUrl = `data:image/png;base64,${cap.pngBase64}`;
-        aiThumbs.set(step.id, dataUrl);
-        if (aiThumbs.size > 30) aiThumbs.delete(aiThumbs.keys().next().value!);
-        send(IPC_CHANNELS.AI_STEP_THUMB_EVENT, { id: step.id, dataUrl });
-      } catch {
-        /* preview not capturable right now */
-      }
+  /** Small picture for the step timeline, at most one every 2.5 s. */
+  async function captureStepThumb(stepId: string): Promise<void> {
+    if (Date.now() - lastThumbAt < 2500) return;
+    lastThumbAt = Date.now();
+    try {
+      const cap = await preview.capture('desktop', false, 320, true);
+      const dataUrl = `data:image/png;base64,${cap.pngBase64}`;
+      aiThumbs.set(stepId, dataUrl);
+      if (aiThumbs.size > 30) aiThumbs.delete(aiThumbs.keys().next().value!);
+      send(IPC_CHANNELS.AI_STEP_THUMB_EVENT, { id: stepId, dataUrl });
+    } catch {
+      /* preview not capturable right now */
     }
   }
 
@@ -905,8 +918,8 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
       remoteRoot,
       localRoot: localPath,
       // The AI on the server edited a file: show it like a local AI step (pointer + frame via DOM changes).
-      onChange: (rel) => {
-        if (mirror === m && !/(^|\/)(dist|build|out|node_modules|\.git)\//.test(rel)) activity.noteRemoteFileChange(path.join(localPath, rel));
+      onChange: (rel, diff) => {
+        if (mirror === m && !/(^|\/)(dist|build|out|node_modules|\.git)\//.test(rel)) activity.noteRemoteFileChange(path.join(localPath, rel), diff);
       },
       onStatus: (st) => {
         if (mirror === m) store.patchRemoteProject({ status: st.status, detail: st.detail, filesSynced: st.filesSynced, lastChangeAt: st.lastChangeAt });
@@ -1178,6 +1191,7 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     }
     t3sync.projectChanged();
     activity.reset();
+    editShow.reset();
     aiThumbs.clear();
     if (!isRemote) showProjectInT3();
     void refreshCatalog().catch(() => undefined);
@@ -1611,25 +1625,13 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
       /* non-fatal */
     }
   };
-  const finishAdbConnect = async (address: string, prefix: string, fallbackOut?: string): Promise<DeployResult> => {
-    const devices = await refreshAdb().catch(() => []);
-    const dev = devices.find((d) => d.serial === address && d.state === 'device') ??
-      // mDNS pairing names the device "adb-…._adb-tls-connect._tcp" – never fall back to a USB phone.
-      devices.find((d) => d.state === 'device' && (d.serial.includes(':') || d.serial.includes('._adb')));
-    if (dev) {
-      store.setActiveAdbSerial(dev.serial);
-      saveLastAdb(address, dev.serial, dev.model);
-      return {
-        ok: true,
-        serial: dev.serial,
-        address,
-        model: dev.model,
-        detail: `${prefix}: ${dev.model || dev.serial}`,
-      };
-    }
-    saveLastAdb(address);
-    return { ok: true, address, detail: fallbackOut || `${prefix}: ${address}` };
-  };
+  const connector = new adbConnect.PhoneConnector({
+    adb,
+    refresh: () => refreshAdb(),
+    saved: readLastAdb,
+    save: (p) => saveLastAdb(p.address, p.serial, p.model),
+    select: (serial) => store.setActiveAdbSerial(serial),
+  });
   // ---- Live phone watch: USB plug/unplug and WLAN drops show up at once; a lost WLAN phone is
   // reconnected automatically (saved address, then mDNS when Android changed the port).
   let stopAdbTrack: (() => void) | null = null;
@@ -1645,21 +1647,8 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     adbReconnecting = true;
     lastAdbReconnectAt = Date.now();
     try {
-      let address: string | null = null;
-      try {
-        await adb.connect(saved.address);
-        address = saved.address;
-      } catch {
-        const svc = adbDeploy.pickConnectService(await adb.mdnsServices(), adbDeploy.ipOfAdbAddress(saved.address));
-        if (svc) {
-          await adb.connect(svc.address);
-          address = svc.address;
-        }
-      }
-      if (address) {
-        log(`adb: Handy automatisch wieder verbunden (${address})`);
-        await finishAdbConnect(address, 'Erneut verbunden');
-      }
+      const res = await connector.reconnect(0);
+      if (res.ok) log(`adb: Handy automatisch wieder verbunden (${res.address})`);
     } catch {
       /* phone off / out of WLAN: try again later */
     } finally {
@@ -1691,6 +1680,11 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
   const NO_PHONE =
     'Kein Handy verbunden. USB: Entwickleroptionen → USB-Debugging an, Kabel einstecken und am Handy „Zulassen“ tippen. ' +
     'Oder per WLAN verbinden (Entwickleroptionen → Drahtloses Debugging).';
+  /** Why no phone can be used: one still waits for the "Allow" tap, or none is there. */
+  const noPhone = (): string => {
+    const waiting = store.getSnapshot().adbDevices.find((d) => d.state === 'unauthorized');
+    return waiting ? adbConnect.confirmHint(waiting) : NO_PHONE;
+  };
   /** Selected phone, else the first ready one (selected automatically). */
   const deploySerial = async (): Promise<{ serial: string; label: string } | null> => {
     const devices = await refreshAdb().catch(() => []);
@@ -1709,11 +1703,7 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
       const url = (typeof input?.url === 'string' && input.url) || snap.devServer.mobileUrl || snap.devServer.desktopUrl || '';
       if (!url) return { ok: false, detail: 'Keine Vorschau-URL – zuerst den Dev-Server starten.' };
       const device = await deploySerial();
-      if (!device) {
-        const devices = store.getSnapshot().adbDevices;
-        const unauthorized = devices.find((d) => d.state === 'unauthorized');
-        return { ok: false, detail: unauthorized ? `${unauthorized.model || unauthorized.serial}: am Handy die USB-Debugging-Anfrage „Zulassen“ tippen.` : NO_PHONE };
-      }
+      if (!device) return { ok: false, detail: noPhone() };
       const port = adbDeploy.localPortOf(url);
       if (port) await adb.reverse(device.serial, port);
       const target = port ? adbDeploy.deviceUrlFor(url) : url;
@@ -1752,9 +1742,11 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
         }
       }
       const device = await deploySerial();
-      if (!device) return { ok: false, apks, apkPath, detail: NO_PHONE };
+      if (!device) return { ok: false, apks, apkPath, detail: noPhone() };
       log(`adb: installing ${apkPath} on ${device.serial}`);
-      await adb.install(device.serial, apkPath);
+      await adb.install(device.serial, apkPath).catch((err: Error) => {
+        throw new Error(adbDeploy.installRefusal(err.message) ?? err.message);
+      });
       const pkg = await adb.apkPackageName(apkPath);
       let started = false;
       if (pkg) {
@@ -1781,29 +1773,40 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
   /** Runs a command, line by line, until exit 0; the abort signal kills it. */
   const streamCommand = (cmd: string, args: string[], opts: { cwd?: string; shell?: boolean }, onLine: (l: string) => void, signal: AbortSignal, timeoutMs: number): Promise<void> =>
     new Promise((resolve, reject) => {
-      const child = spawn(cmd, args, { cwd: opts.cwd, shell: opts.shell ?? false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      // Own process group on macOS/Linux, so that stopping also reaches what the shell started.
+      const child = spawn(cmd, args, { cwd: opts.cwd, shell: opts.shell ?? false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
       let buf = '';
-      const feed = (d: Buffer) => {
-        buf += d.toString('utf8');
+      let timedOut = false;
+      const feed = (d: string) => {
+        buf += d;
         const lines = buf.split(/\r?\n|\r/);
         buf = lines.pop() ?? '';
         lines.forEach(onLine);
       };
-      child.stdout.on('data', feed);
-      child.stderr.on('data', feed);
-      const kill = () => child.kill();
-      const timer = setTimeout(kill, timeoutMs);
-      signal.addEventListener('abort', kill);
-      child.once('error', (e) => {
-        clearTimeout(timer);
-        reject(e);
-      });
-      child.once('exit', (code) => {
+      child.stdout.setEncoding('utf8').on('data', feed);
+      child.stderr.setEncoding('utf8').on('data', feed);
+      const kill = () => {
+        if (child.pid) void adapters.killProcessTree(child.pid);
+      };
+      const timer = setTimeout(() => {
+        timedOut = true;
+        kill();
+      }, timeoutMs);
+      const done = () => {
         clearTimeout(timer);
         signal.removeEventListener('abort', kill);
+      };
+      signal.addEventListener('abort', kill);
+      child.once('error', (e) => {
+        done();
+        reject(e);
+      });
+      // "exit", not "close": Gradle's background process keeps the pipes open.
+      child.once('exit', (code) => {
+        done();
         if (buf) onLine(buf);
         if (code === 0) resolve();
-        else reject(new Error(signal.aborted ? 'abgebrochen' : code === null ? 'Zeitlimit überschritten' : `Code ${code}`));
+        else reject(new Error(signal.aborted ? 'abgebrochen' : timedOut ? 'Zeitlimit überschritten' : `Code ${code ?? '?'}`));
       });
     });
   const BUILD_TIMEOUT = 30 * 60_000;
@@ -1830,18 +1833,11 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     cacheDir: path.join(app.getPath('userData'), 'phone-apks'),
     pickDevice: () => deploySerial(),
     reconnect: async () => {
-      const saved = readLastAdb();
-      if (!saved) return;
-      try {
-        await adb.connect(saved.address);
-        await finishAdbConnect(saved.address, 'Erneut verbunden');
-      } catch {
-        const svc = adbDeploy.pickConnectService(await adb.mdnsServices(), adbDeploy.ipOfAdbAddress(saved.address));
-        if (svc) {
-          await adb.connect(svc.address);
-          await finishAdbConnect(svc.address, 'Per WLAN verbunden');
-        }
-      }
+      if (readLastAdb()) await connector.reconnect(0);
+    },
+    phoneHint: () => {
+      const waiting = store.getSnapshot().adbDevices.find((d) => d.state === 'unauthorized');
+      return waiting ? adbConnect.confirmHint(waiting) : null;
     },
     install: async (serial, apkPath) => {
       await adb.install(serial, apkPath);
@@ -2178,7 +2174,6 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     }
   });
 
-  /** Server path / local path → local project folder (mirroring a server project if needed). */
   /**
    * A folder inside a T3 project (e.g. /home/dev/projects/my-site inside the T3 project /home/dev/projects)
    * is its own app when it (or a parent below the T3 root) has a package.json / index.html:
@@ -2201,6 +2196,7 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
     const out = await runRemotePython(env, py, [r, w], 15_000).catch(() => '');
     return out.trim() || root;
   };
+  /** Server path / local path → local project folder (mirroring a server project if needed). */
   const resolveProjectArg = async (project: string): Promise<string> => {
     const norm = (p: string): string => p.replace(/\\/g, '/').replace(/\/+$/, '');
     const want = norm(project);
@@ -2245,9 +2241,9 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
         .map(norm)
         .some((c) => c === want || want.startsWith(c + '/'));
     }
-    const devStatus = dev.getState().status;
+    const { status: devStatus, errorMessage } = dev.getState();
     if (!matches) return { project: open, matches: false, devStatus, errors: [], total: 0 };
-    return { project: open, matches: true, devStatus, ...projectErrors.take(payload.keep ? { keep: true } : {}) };
+    return { project: open, matches: true, devStatus, ...(devStatus === 'error' && errorMessage ? { devError: errorMessage } : {}), ...projectErrors.take(payload.keep ? { keep: true } : {}) };
   };
   // ------------------------------------------------- whiteboard (one per project; AI adds overviews + flowcharts via MCP)
   const normWbPath = (x: string): string => x.replace(/\\/g, '/').replace(/\/+$/, '');
@@ -2484,7 +2480,9 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
         url: s.desktopUrl ?? null,
         waitedMs: Date.now() - t0,
         ...(detail ? { detail } : {}),
+        ...(!ok && s.phase ? { phase: s.phase } : {}),
         ...(errors?.length ? { errors } : {}),
+        ...(!ok && !errors?.length ? { log: dev.getLogs().slice(-5).map((l) => (l.text ?? '').slice(0, 200)) } : {}),
       };
     };
     try {
@@ -2511,10 +2509,14 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
       }
       if (!store.getConfig().projectPath) return result(false, 'Kein Projekt geöffnet – project angeben');
       const st = dev.getState().status;
-      if (payload.restart) await dev.restart();
+      // Failed before: a fresh start (also reinstalls missing packages), not a re-attach to the crashing one.
+      if (payload.restart || (st === 'error' && dev.getState().command && path.resolve(dev.getState().projectPath) === path.resolve(store.getConfig().projectPath!))) await dev.restart();
       else if (!['starting', 'running', 'reloading'].includes(st) || !dev.isRunning()) await startDevServer();
       // Wait for ready (or a final error).
+      const waitingFor = store.getConfig().projectPath;
       while (Date.now() - t0 < timeout) {
+        // The user opened another project meanwhile: its dev server says nothing about this one.
+        if (store.getConfig().projectPath !== waitingFor) return result(false, 'Nutzer hat inzwischen ein anderes Projekt geöffnet');
         const s = dev.getState().status;
         if (s === 'running' || s === 'reloading') return result(true);
         if (s === 'error' || s === 'stopped' || s === 'idle') return result(false, dev.getState().errorMessage ?? `Dev-Server: ${s}`);
@@ -2696,83 +2698,27 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
       password?: string;
     }): Promise<DeployResult> => {
       try {
-        const mode = input?.mode ?? 'manual';
-
-        if (mode === 'reconnect') {
-          const saved = readLastAdb();
-          if (saved) {
-            try {
-              const out = await adb.connect(saved.address);
-              return await finishAdbConnect(saved.address, 'Erneut verbunden', out);
-            } catch {
-              /* port may have changed after phone sleep – fall through to mDNS scan */
-            }
-          }
-          const services = await adb.mdnsServices();
-          const connectSvc = adbDeploy.pickConnectService(services, saved ? adbDeploy.ipOfAdbAddress(saved.address) : null);
-          if (connectSvc) {
-            const out = await adb.connect(connectSvc.address);
-            return await finishAdbConnect(connectSvc.address, 'Per WLAN gefunden & verbunden', out);
-          }
-          return {
-            ok: false,
-            detail: saved
-              ? `Gespeichertes Handy (${saved.model || saved.address}) nicht erreichbar – Drahtloses Debugging am Handy aktiv?`
-              : 'Kein gespeichertes WLAN-Handy gefunden – bitte per QR-Code koppeln.',
-          };
+        // The automatic reconnect must not touch a connection the user is just setting up.
+        adbReconnecting = true;
+        switch (input?.mode ?? 'manual') {
+          case 'reconnect':
+            return await connector.reconnect();
+          case 'mdns-scan':
+            return await connector.scan();
+          case 'qr-pair':
+            return await connector.qrPair(String(input?.service ?? '').trim(), String(input?.password ?? '').trim());
+          default:
+            return await connector.manual({
+              address: String(input?.address ?? ''),
+              pairAddress: String(input?.pairAddress ?? ''),
+              pairCode: String(input?.pairCode ?? ''),
+            });
         }
-
-        if (mode === 'mdns-scan') {
-          const saved = readLastAdb();
-          const services = await adb.mdnsServices();
-          const connectSvc = adbDeploy.pickConnectService(services, saved ? adbDeploy.ipOfAdbAddress(saved.address) : null);
-          if (!connectSvc) return { ok: false, pending: true, detail: 'Kein WLAN-Handy im Netzwerk gefunden.' };
-          const out = await adb.connect(connectSvc.address);
-          return await finishAdbConnect(connectSvc.address, 'Per WLAN verbunden', out);
-        }
-
-        if (mode === 'qr-pair') {
-          const service = String(input?.service ?? '').trim();
-          const password = String(input?.password ?? '').trim();
-          if (!password || password.length < 4) return { ok: false, detail: 'QR-Passwort fehlt.' };
-          const services = await adb.mdnsServices();
-          const pairSvc = adbDeploy.pickPairingService(services, service || undefined);
-          if (!pairSvc) {
-            return { ok: false, pending: true, detail: 'Warte auf QR-Scan…' };
-          }
-          await adb.pair(pairSvc.address, password, true);
-          const pairIp = adbDeploy.ipOfAdbAddress(pairSvc.address);
-          // Give Android a moment to publish `_adb-tls-connect._tcp` after pairing.
-          let connectSvc = adbDeploy.pickConnectService(services, pairIp);
-          for (let i = 0; i < 6 && !connectSvc; i++) {
-            await new Promise((r) => setTimeout(r, 800));
-            const next = await adb.mdnsServices();
-            connectSvc = adbDeploy.pickConnectService(next, pairIp);
-          }
-          if (connectSvc) {
-            const out = await adb.connect(connectSvc.address);
-            return await finishAdbConnect(connectSvc.address, 'Per QR-Code gekoppelt & verbunden', out);
-          }
-          return {
-            ok: true,
-            address: pairSvc.address,
-            detail: 'Per QR-Code gekoppelt! Falls nötig, kurz „Drahtloses Debugging“ öffnen oder IP:Port eingeben.',
-          };
-        }
-
-        const address = String(input?.address ?? '').trim();
-        const pairAddress = String(input?.pairAddress ?? '').trim();
-        const pairCode = String(input?.pairCode ?? '').trim();
-        if (!adbDeploy.isAdbAddress(address)) return { ok: false, detail: 'Adresse im Format IP:Port eingeben (steht unter „Drahtloses Debugging“).' };
-        if (pairCode) {
-          const target = pairAddress || address;
-          if (!adbDeploy.isAdbAddress(target)) return { ok: false, detail: 'Kopplungs-Adresse im Format IP:Port eingeben.' };
-          await adb.pair(target, pairCode);
-        }
-        const out = await adb.connect(address);
-        return await finishAdbConnect(address, 'Per WLAN verbunden', out);
       } catch (err) {
-        return deployError(err);
+        log('adb connect', (err as Error).message);
+        return { ok: false, detail: tr(adbDeploy.linkRefusal((err as Error).message)) };
+      } finally {
+        adbReconnecting = false;
       }
     },
   );
@@ -2941,7 +2887,9 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
   };
 
   const createMainWindow = (panel?: DetachablePanel): Electron.BrowserWindow => {
-    const remembered = panel ? detachedMemory.bounds[panel] : undefined;
+    const remembered = panel
+      ? visibleBounds(detachedMemory.bounds[panel], e.screen.getAllDisplays().map((d) => d.workArea))
+      : undefined;
     const win = new BrowserWindow({
       ...(panel
         ? {
@@ -3001,7 +2949,7 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
       // The embedded T3 Code UI may only load the local T3 server.
       if (params['partition'] === T3_EMBED_PARTITION) {
         const origin = t3embed.getState().origin;
-        if (src && !src.startsWith('about:') && (!origin || !src.startsWith(origin))) {
+        if (src && !src.startsWith('about:') && !sameOrigin(src, origin)) {
           event.preventDefault();
           log(`blocked T3 webview src ${src}`);
         }
@@ -3013,6 +2961,8 @@ export async function runWorkbench(e: typeof import('electron')): Promise<void> 
       preview.noteWillAttach(params);
     });
     wc.on('did-attach-webview', (_event, guest) => {
+      // T3 has its own Ctrl+K, Ctrl+1 … – only the bottom bar shortcut is taken from it.
+      forwardHotkeys(guest, wc, t3embed.isEmbedGuest(guest) ? ['toggleBottomPanel'] : PREVIEW_FORWARDED_HOTKEYS);
       // Second T3 view that only shows T3's route islands (settings, usage …) over the whole window.
       if (t3embed.isEmbedGuest(guest) && / WBIsland\b/.test(guest.getUserAgent())) {
         guest.setUserAgent(guest.getUserAgent().replace(/ WBIsland\b/, ''));

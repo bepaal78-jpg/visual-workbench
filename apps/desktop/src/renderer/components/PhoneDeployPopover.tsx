@@ -183,7 +183,8 @@ function DeployPanel({ anchor, previewUrl, install, onClose }: { anchor: HTMLEle
           service: qr.service,
           password: qr.password,
         });
-        if (cancelled) return;
+        // The phone shows up as connected before this answer arrives – its success still counts.
+        if (cancelled && !res.ok) return;
         if (res.ok) {
           if (res.address) {
             const pref: SavedAdbPref = { address: res.address, model: res.model, serial: res.serial };
@@ -449,11 +450,11 @@ function DeployPanel({ anchor, previewUrl, install, onClose }: { anchor: HTMLEle
           <Button
             size="sm"
             className="w-full"
-            disabled={!api.adbConnect || !!busy || !address.trim()}
+            disabled={!api.adbConnect || !!busy || !(address.trim() || (pairAddress.trim() && pairCode))}
             icon={busy === 'wlan' ? <LoaderCircle size={12} className="animate-spin" /> : <Wifi size={12} />}
             onClick={() =>
               void act('wlan', () =>
-                api.adbConnect!({ mode: 'manual', address, ...(pairCode ? { pairCode, pairAddress: pairAddress || address } : {}) }),
+                api.adbConnect!({ mode: 'manual', address, pairAddress, pairCode }),
               )
             }
           >

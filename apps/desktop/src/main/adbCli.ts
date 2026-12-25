@@ -1,9 +1,11 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import type { AdbDeviceInfo } from '@visual-workbench/core';
 import { findWinGetAdbCandidates, normalizeKeyCode, parseAdbDevicesOutput, parseUiAutomatorXml } from '@visual-workbench/mobile-bridge';
 import { parseMdnsServices, type MdnsService } from './adbDeploy.js';
+import { readApkPackage } from './apkInfo.js';
 
 /**
  * Contract the main process needs from an ADB bridge. Uses `@visual-workbench/mobile-bridge`
@@ -26,6 +28,9 @@ function resolveAdbBinary(): string {
   const exe = process.platform === 'win32' ? 'adb.exe' : 'adb';
   const roots = [process.env['ANDROID_HOME'], process.env['ANDROID_SDK_ROOT']].filter(Boolean) as string[];
   if (process.platform === 'win32' && process.env['LOCALAPPDATA']) roots.push(path.join(process.env['LOCALAPPDATA'], 'Android', 'Sdk'));
+  // Apps started from the desktop do not get the shell's PATH/ANDROID_HOME.
+  if (process.platform === 'darwin') roots.push(path.join(homedir(), 'Library', 'Android', 'sdk'));
+  if (process.platform === 'linux') roots.push(path.join(homedir(), 'Android', 'Sdk'));
   for (const root of roots) {
     const candidate = path.join(root, 'platform-tools', exe);
     if (existsSync(candidate)) return candidate;
@@ -37,8 +42,8 @@ function resolveAdbBinary(): string {
 
 export { parseUiAutomatorXml };
 
-const SERIAL_PATTERN = /^[\w.:\-[\]]+$/;
-const KEYCODE_PATTERN = /^(KEYCODE_)?[A-Z0-9_]+$|^\d+$/;
+/** Also mDNS names such as `adb-R5C-abc (2)._adb-tls-connect._tcp`; never starts like an option. */
+const SERIAL_PATTERN = /^[\w.:[\]][\w.:\-[\]() ]*$/;
 
 function assertSerial(serial: string): void {
   if (!SERIAL_PATTERN.test(serial)) throw new Error(`Ungültige ADB-Seriennummer: ${serial}`);
@@ -51,6 +56,35 @@ export function escapeAdbInputText(text: string): string {
     .replace(/([\\"'`$&|;<>()*?#~!{}[\]^])/g, '\\$1')
     .replace(/%/g, '\\%')
     .replace(/ /g, '%s');
+}
+
+const TYPOGRAPHIC: Record<string, string> = {
+  '„': '"', '“': '"', '”': '"', '‚': "'", '‘': "'", '’': "'", '–': '-', '—': '-', '…': '...', '\u00a0': ' ',
+};
+
+/**
+ * Text → arguments for consecutive `input text` calls.
+ * `input` drops the WHOLE text on one character its keyboard lacks: accents go as dead key + letter,
+ * anything else it cannot type is reported before a single key is sent.
+ * A literal "%s" is split over two calls, because `input` reads it as a space.
+ */
+export function adbInputChunks(text: string): string[] {
+  let out = '';
+  const unknown = new Set<string>();
+  for (const raw of text.normalize('NFC')) {
+    const char = TYPOGRAPHIC[raw] ?? raw;
+    if (/^[\x20-\x7e\r\n\t]+$/.test(char) || char === 'ß') {
+      out += char === '\t' ? ' ' : char;
+      continue;
+    }
+    const accent = /^([A-Za-z])([\u0300-\u0303\u0308])$/.exec(char.normalize('NFD'));
+    if (accent) out += accent[2]! + accent[1]!;
+    else unknown.add(char);
+  }
+  if (unknown.size > 0) {
+    throw new Error(`Diese Zeichen kann Android per ADB nicht tippen: ${[...unknown].slice(0, 10).join(' ')}`);
+  }
+  return out.split(/(?<=%)(?=s)/).filter(Boolean).map(escapeAdbInputText);
 }
 
 export class AdbCli implements AdbClientContract {
@@ -78,7 +112,8 @@ export class AdbCli implements AdbClientContract {
         { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, timeout: options.timeoutMs ?? 15000, windowsHide: true },
         (err, stdout, stderr) => {
           if (err) {
-            const detail = stderr?.toString().trim() || err.message;
+            const timedOut = err.killed && err.signal === 'SIGTERM' && !stderr?.length;
+            const detail = timedOut ? 'Das Handy hat nicht rechtzeitig geantwortet – Bildschirm an und verbunden?' : stderr?.toString().trim() || stdout?.toString().trim() || err.message;
             reject(new Error((err as NodeJS.ErrnoException).code === 'ENOENT' ? 'adb wurde nicht gefunden (Android platform-tools installieren oder ANDROID_HOME setzen).' : detail));
             return;
           }
@@ -155,8 +190,7 @@ export class AdbCli implements AdbClientContract {
   }
 
   async sendText(serial: string, text: string): Promise<void> {
-    if (!text) return;
-    await this.shell(serial, ['input', 'text', escapeAdbInputText(text)]);
+    for (const chunk of adbInputChunks(text)) await this.shell(serial, ['input', 'text', chunk]);
   }
 
   async sendKeyEvent(serial: string, keyCode: string): Promise<void> {
@@ -210,8 +244,28 @@ export class AdbCli implements AdbClientContract {
   /** Starts an installed app via its launcher activity. */
   async launchPackage(serial: string, pkg: string): Promise<void> {
     if (!/^[\w.]+$/.test(pkg)) throw new Error(`Ungültiger Paketname: ${pkg}`);
-    const out = await this.shell(serial, ['monkey', '-p', pkg, '-c', 'android.intent.category.LAUNCHER', '1'], 15000);
-    if (/No activities found|monkey aborted/i.test(out)) throw new Error(`App ${pkg} hat keine Start-Activity`);
+    // Not via monkey: it turns auto-rotate on. Only when Android names no single start activity.
+    const resolved = await this.shell(
+      serial,
+      ['cmd', 'package', 'resolve-activity', '--brief', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', pkg],
+      15000,
+    ).catch(() => '');
+    const activity = resolved.split(/\r?\n/).find((l) => l.startsWith(`${pkg}/`))?.trim();
+    if (activity && /^[\w.]+\/[\w.$]+$/.test(activity)) {
+      const started = await this.shell(
+        serial,
+        ['am', 'start', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', '-n', `'${activity}'`],
+        15000,
+      );
+      if (/Error:|Exception/i.test(started)) throw new Error(started.trim());
+      return;
+    }
+    const missing = `App ${pkg} ist auf dem Handy nicht installiert oder hat keinen Startbildschirm`;
+    const out = await this.shell(serial, ['monkey', '-p', pkg, '-c', 'android.intent.category.LAUNCHER', '1'], 15000).catch((err: unknown) => {
+      const text = err instanceof Error ? err.message : String(err);
+      throw new Error(/No activities found|monkey aborted|args: \[/i.test(text) ? missing : text);
+    });
+    if (/No activities found|monkey aborted/i.test(out)) throw new Error(missing);
   }
 
   /** WLAN debugging: `adb pair` (Android 11+, 6-digit code or QR password). */
@@ -295,8 +349,14 @@ export class AdbCli implements AdbClientContract {
     return out;
   }
 
-  /** Package name of an APK via aapt/aapt2 from the Android SDK build-tools, if present. */
+  async disconnect(address: string): Promise<void> {
+    await this.run(['disconnect', address], { timeoutMs: 8000 });
+  }
+
+  /** Package name of an APK: read from the file, else via aapt/aapt2 from the Android SDK. */
   apkPackageName(apkPath: string): Promise<string | null> {
+    const direct = readApkPackage(apkPath);
+    if (direct) return Promise.resolve(direct);
     const sdk = [process.env['ANDROID_HOME'], process.env['ANDROID_SDK_ROOT'], process.env['LOCALAPPDATA'] && path.join(process.env['LOCALAPPDATA'], 'Android', 'Sdk')]
       .filter(Boolean) as string[];
     const exe = process.platform === 'win32' ? '.exe' : '';

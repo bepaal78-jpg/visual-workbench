@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 
 /** Inline: [label](url), bare https:// URLs, **bold**, *italic*, `code`, ~~strike~~. */
 function inline(text: string, keyBase: string): ReactNode[] {
@@ -164,7 +164,11 @@ export function MarkdownLite({ text, onToggleTask }: { text: string; onToggleTas
     }
     blocks.push(line.trim() ? <div key={key}>{inline(line, key)}</div> : <div key={key} className="h-[0.6em]" />);
   }
-  return <Fragment>{blocks}</Fragment>;
+  return (
+    <div data-no-i18n className="contents">
+      {blocks}
+    </div>
+  );
 }
 
 /** Toggles the "[ ]"/"[x]" of one task line. */

@@ -256,7 +256,7 @@ export function ServersSettingsBody() {
                   <Server size={15} className="shrink-0 text-muted" />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 text-sm font-medium text-fg">
-                      <span className="truncate">{s.label}</span>
+                      <span className="truncate" data-no-i18n>{s.label}</span>
                       {s.source === 't3' && <Badge tone="neutral">aus T3 Code</Badge>}
                     </div>
                     <div className="truncate font-mono text-[11px] text-muted">{address(s)}</div>
@@ -476,7 +476,7 @@ export function ServerOpenDialog() {
                 >
                   <Server size={13} className="shrink-0" />
                   <span className="min-w-0">
-                    <span className="block truncate font-medium">{s.label}</span>
+                    <span className="block truncate font-medium" data-no-i18n>{s.label}</span>
                     <span className="block truncate font-mono text-[10px] opacity-75">{address(s)}</span>
                   </span>
                 </button>

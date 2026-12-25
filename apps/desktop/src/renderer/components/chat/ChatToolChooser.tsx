@@ -67,7 +67,7 @@ export function ChatToolChooser({
               data-tool={t.id}
               onClick={() => (t.id === 'custom' ? setCustomOpen(true) : onPick(t.id))}
               className={cn(
-                'group flex min-h-[74px] items-start gap-3 rounded-[12px] border bg-white/[0.02] p-3 text-left outline-none transition-colors hover:border-line-strong hover:bg-white/[0.045] focus-visible:border-accent',
+                'group flex items-start gap-3 rounded-[12px] border bg-white/[0.02] p-3 text-left outline-none transition-colors hover:border-line-strong hover:bg-white/[0.045] focus-visible:border-accent',
                 selected ? 'border-accent/70 bg-accent/[0.07]' : 'border-line',
                 st === 'missing' && 'opacity-60 hover:opacity-100',
               )}

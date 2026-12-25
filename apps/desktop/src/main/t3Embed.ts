@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Session, WebContents } from 'electron';
 import type { T3EmbedState } from '../preload/api.js';
+import { sameOrigin } from './originCheck.js';
 import type { T3Sync } from './t3Sync.js';
 import { T3DirectTunnel } from './t3Direct.js';
 import {
@@ -118,8 +119,6 @@ export interface T3EmbedDeps {
   onState(state: T3EmbedState): void;
   /** The embedded UI now shows this thread (null = home/draft/settings). `initial` is true for the first restored thread after startup. */
   onThreadShown(threadId: string | null, environmentId: string | null, initial?: boolean): void;
-  /** A Workbench shortcut was pressed while the T3 UI had keyboard focus. */
-  onShortcut(combo: string): void;
   log(...args: unknown[]): void;
   /**
    * SSH environments (servers with an always-running T3). When present, the chat connects straight to
@@ -274,7 +273,7 @@ export class T3Embed {
     await this.connect(true);
     if (this.state.phase === 'ready' && this.guest && !this.guest.isDestroyed()) {
       const current = this.guest.getURL();
-      if (this.reloadPending || !current || !current.startsWith(this.state.origin ?? '\0')) {
+      if (this.reloadPending || !sameOrigin(current, this.state.origin)) {
         this.reloadPending = false;
         void this.guest.loadURL(this.state.url ?? `${this.state.origin}/`);
       }
@@ -353,15 +352,6 @@ export class T3Embed {
       if (details.reason === 'clean-exit') return;
       this.reloadPending = true;
       this.scheduleRetry();
-    });
-    // Workbench-wide shortcuts keep working while T3 has keyboard focus.
-    wc.on('before-input-event', (event, input) => {
-      if (input.type !== 'keyDown' || !(input.control || input.meta) || input.alt) return;
-      const key = input.key.toLowerCase();
-      if (!input.shift && key === 'j') {
-        event.preventDefault();
-        this.deps.onShortcut('ctrl+j');
-      }
     });
     // The desktop app feeds language/fonts/glass settings from `client-settings.json`; a plain web
     // client reads them from localStorage. Mirror that file into the key (when it differs) so the embedded UI looks identical.
@@ -532,7 +522,7 @@ export class T3Embed {
    */
   private async syncEnvironments(wc: WebContents): Promise<void> {
     if (this.isDirect()) return; // the server's own UI already shows its chats
-    if (this.envSyncRunning || wc.isDestroyed() || !this.state.origin || !wc.getURL().startsWith(this.state.origin)) return;
+    if (this.envSyncRunning || wc.isDestroyed() || !sameOrigin(wc.getURL(), this.state.origin)) return;
     this.envSyncRunning = true;
     this.lastEnvSyncAt = Date.now();
     try {
@@ -709,10 +699,10 @@ export class T3Embed {
       const allowed = new Set(['clipboard-read', 'clipboard-sanitized-write', 'notifications', 'media', 'fullscreen']);
       ses.setPermissionRequestHandler((wc, permission, callback, details) => {
         const url = details.requestingUrl || wc.getURL();
-        callback(allowed.has(permission) && Boolean(this.state.origin) && url.startsWith(this.state.origin!));
+        callback(allowed.has(permission) && sameOrigin(url, this.state.origin));
       });
       ses.setPermissionCheckHandler((_wc, permission, requestingOrigin) =>
-        allowed.has(permission) && Boolean(this.state.origin) && requestingOrigin.startsWith(this.state.origin!),
+        allowed.has(permission) && sameOrigin(requestingOrigin, this.state.origin),
       );
     }
     return ses;
@@ -805,7 +795,7 @@ export class T3Embed {
   private initialUrl(origin: string): string {
     if (this.guest && !this.guest.isDestroyed()) {
       const current = this.guest.getURL();
-      if (current.startsWith(origin) && !current.includes('/pair')) return current;
+      if (sameOrigin(current, origin) && !current.includes('/pair')) return current;
     }
     try {
       if (existsSync(this.lastUrlFile)) {

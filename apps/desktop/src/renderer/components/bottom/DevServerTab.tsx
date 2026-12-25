@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Bot, Play, RotateCw, Search, Square, TriangleAlert, ArrowDownToLine, Terminal } from 'lucide-react';
-import { useWorkbenchState } from '../../state/WorkbenchContext';
+import { useWorkbenchLogs, useWorkbenchState } from '../../state/WorkbenchContext';
 import {
   cn,
   DEV_STATUS_LABELS,
@@ -11,12 +11,14 @@ import {
   formatTime,
   FRAMEWORK_LABELS,
 } from '../../lib/format';
+import { useSendDevErrorToAi } from '../DevServerGate';
 import { Badge, Button, IconTile, Segmented, StatusDot, TextInput } from '../ui';
 
 type LogFilter = 'all' | 'stderr' | 'errors';
 
 export function DevServerTab() {
-  const { api, state, logs, run, sendToChat, notify } = useWorkbenchState();
+  const { api, state, run } = useWorkbenchState();
+  const logs = useWorkbenchLogs();
   const { devServer, config } = state;
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<LogFilter>('all');
@@ -51,17 +53,7 @@ export function DevServerTab() {
   const running = devServer.status === 'running' || devServer.status === 'reloading';
   const busy = devServer.status === 'starting' || devServer.status === 'reloading';
 
-  const sendErrorToAi = async () => {
-    const lines = errorLogs.map((l) => l.text).join('\n');
-    const content = [
-      `Der Dev-Server (${FRAMEWORK_LABELS[devServer.framework]}, \`${devServer.command || config.devCommand || '?'}\`) meldet einen Fehler.`,
-      devServer.errorMessage ? `\nFehlermeldung:\n${devServer.errorMessage}` : '',
-      lines ? `\nLetzte Fehler-Logs:\n\`\`\`\n${lines}\n\`\`\`` : '',
-      '\nBitte analysiere die Ursache, behebe sie und prüfe danach Desktop & Handy.',
-    ].join('');
-    const ok = await sendToChat({ content, annotationIds: [] });
-    if (ok) notify('ok', 'Fehler an den Chat gesendet.');
-  };
+  const sendErrorToAi = useSendDevErrorToAi();
 
   return (
     <div className="flex h-full min-h-0 flex-col lg:flex-row">
@@ -88,11 +80,11 @@ export function DevServerTab() {
         </div>
         <dl className="grid grid-cols-[92px_1fr] gap-x-2 gap-y-1.5 rounded-[12px] bg-white/[0.025] p-3 text-[11.5px]">
           <dt className="text-faint">Command</dt>
-          <dd className="truncate font-mono text-fg" title={devServer.command}>
+          <dd className="truncate font-mono text-fg" title={devServer.command} data-no-i18n>
             {devServer.command || config.devCommand || '–'}
           </dd>
           <dt className="text-faint">Projekt</dt>
-          <dd className="truncate font-mono text-muted" title={devServer.projectPath}>
+          <dd className="truncate font-mono text-muted" title={devServer.projectPath} data-no-i18n>
             {devServer.projectPath || '–'}
           </dd>
           <dt className="text-faint">Desktop-URL</dt>
@@ -210,7 +202,7 @@ export function DevServerTab() {
                 )}
               >
                 <span className="shrink-0 text-faint select-none">{formatTime(l.timestamp)}</span>
-                <span className="min-w-0 break-all">{l.text}</span>
+                <span className="min-w-0 break-all" data-no-i18n={l.stream === 'system' ? undefined : true}>{l.text}</span>
               </div>
             ))
           )}

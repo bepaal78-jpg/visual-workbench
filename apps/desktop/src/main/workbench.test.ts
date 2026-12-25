@@ -12,7 +12,7 @@ import { buildHandoffText, dataUrlImage, type HandoffContext } from './chatHando
 import { mergeKnownProjects, readMirrorSidecars } from './knownProjects.js';
 import { mirrorPathFor, safeLocalPath, shQuote } from './remoteMirror.js';
 import { EMBED_BLACK_CSS, EMBED_FULL_COMPOSER_JS, T3Embed, environmentIdFromT3Url, threadIdFromT3Url, type T3EmbedDeps } from './t3Embed.js';
-import { failLoadRetryDelayMs, frameworkHasHmr, isLocalPreviewUrl, shouldForceReloadAfterEdit, shouldRecoverBlankPage } from './previewRecovery.js';
+import { failLoadRetryDelayMs, frameworkHasHmr, isLocalPreviewUrl, shouldRecoverBlankPage } from './previewRecovery.js';
 import { injectReload, isInside, parseArgs } from './wbServe.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -405,6 +405,7 @@ else if(j.includes('wm size')){process.stdout.write('Physical size: 1080x2400\\n
 else if(a.includes('install')){process.stdout.write('Performing Streamed Install\\nSuccess\\n');}
 else if(a[0]==='connect'){process.stdout.write('connected to '+a[1]+'\\n');}
 else if(a[0]==='pair'){process.stdout.write('Successfully paired to '+a[1]+'\\n');}
+else if(j.includes('resolve-activity')){process.stdout.write(j.includes('de.acme.mail')?'priority=0 isDefault=false\\nde.acme.mail/.Main$Start\\n':'No activity found\\n');}
 else if(j.includes('am start')){process.stdout.write('Starting: Intent { act=android.intent.action.VIEW }\\n');}
 `,
     );
@@ -417,6 +418,7 @@ else if(j.includes('am start')){process.stdout.write('Starting: Intent { act=and
       await adb.openUrl('R58M123', 'http://localhost:5190/?a=1&b=2');
       await adb.install('R58M123', path.join(dir, 'app debug.apk'));
       await adb.launchPackage('R58M123', 'de.acme.mail');
+      await adb.launchPackage('R58M123', 'de.acme.other');
       await adb.pair('192.168.0.5:40001', '123456');
       await adb.connect('192.168.0.5:5555');
       await assert.rejects(adb.reverse('R58M123; rm -rf /', 1), /Seriennummer/);
@@ -428,7 +430,9 @@ else if(j.includes('am start')){process.stdout.write('Starting: Intent { act=and
       assert.ok(has(['-s', 'R58M123', 'reverse', 'tcp:5190', 'tcp:5190']));
       assert.ok(has(['-s', 'R58M123', 'shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', "'http://localhost:5190/?a=1&b=2'"]));
       assert.ok(has(['-s', 'R58M123', 'install', '-r', '-t', path.join(dir, 'app debug.apk')]));
-      assert.ok(has(['-s', 'R58M123', 'shell', 'monkey', '-p', 'de.acme.mail', '-c', 'android.intent.category.LAUNCHER', '1']));
+      assert.ok(has(['-s', 'R58M123', 'shell', 'am', 'start', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', '-n', "'de.acme.mail/.Main$Start'"]));
+      assert.ok(has(['-s', 'R58M123', 'shell', 'monkey', '-p', 'de.acme.other', '-c', 'android.intent.category.LAUNCHER', '1']));
+      assert.ok(!has(['-s', 'R58M123', 'shell', 'monkey', '-p', 'de.acme.mail', '-c', 'android.intent.category.LAUNCHER', '1']));
       assert.ok(has(['pair', '192.168.0.5:40001', '123456']));
       assert.ok(has(['connect', '192.168.0.5:5555']));
     } finally {
@@ -545,11 +549,6 @@ describe('preview recovery and reload guards', () => {
     assert.equal(frameworkHasHmr('react'), true);
     assert.equal(frameworkHasHmr('web-generic'), false);
     assert.equal(frameworkHasHmr('unknown'), false);
-    assert.equal(shouldForceReloadAfterEdit('vite', 'completed', false), false);
-    assert.equal(shouldForceReloadAfterEdit('next', 'completed', false), false);
-    assert.equal(shouldForceReloadAfterEdit('web-generic', 'running', false), false);
-    assert.equal(shouldForceReloadAfterEdit('web-generic', 'completed', true), false);
-    assert.equal(shouldForceReloadAfterEdit('web-generic', 'completed', false), true);
   });
 
   it('uses fast retry delays on initial load failure and matches local URLs', () => {

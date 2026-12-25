@@ -3,6 +3,7 @@ import {
   Fragment,
   isValidElement,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -10,7 +11,9 @@ import {
   type ButtonHTMLAttributes,
   type ChangeEvent,
   type InputHTMLAttributes,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
+  type RefObject,
   type SelectHTMLAttributes,
 } from 'react';
 import { createPortal } from 'react-dom';
@@ -104,7 +107,7 @@ export function IconButton({
       aria-label={label}
       aria-pressed={active}
       className={cn(
-        'inline-flex shrink-0 items-center justify-center rounded-[8px] border outline-none transition-[background-color,color,transform] active:scale-[0.97] disabled:pointer-events-none disabled:opacity-[0.45]',
+        'inline-flex shrink-0 items-center justify-center rounded-[8px] border outline-none transition-[background-color,color,transform] active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-white/25 disabled:pointer-events-none disabled:opacity-[0.45]',
         dims,
         active
           ? 'border-transparent bg-white/[0.12] text-fg hover:bg-white/[0.16]'
@@ -125,6 +128,16 @@ export function IconButton({
 /* ------------------------------------------------------------------------ */
 /* Segmented control                                                        */
 /* ------------------------------------------------------------------------ */
+
+/** Arrow/Home/End navigation shared by radio groups and tab lists. `null` = key not handled. */
+export function rovingIndex(key: string, current: number, count: number): number | null {
+  if (count === 0) return null;
+  if (key === 'ArrowRight' || key === 'ArrowDown') return (current + 1) % count;
+  if (key === 'ArrowLeft' || key === 'ArrowUp') return (Math.max(current, 0) - 1 + count) % count;
+  if (key === 'Home') return 0;
+  if (key === 'End') return count - 1;
+  return null;
+}
 
 export interface SegmentedOption<T extends string> {
   value: T;
@@ -148,13 +161,22 @@ export function Segmented<T extends string>({
   className?: string;
   ariaLabel?: string;
 }) {
+  const hasActive = options.some((o) => o.value === value);
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const next = rovingIndex(e.key, options.findIndex((o) => o.value === value), options.length);
+    if (next === null) return;
+    e.preventDefault();
+    onChange(options[next]!.value);
+    e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus();
+  };
   return (
     <div
       role="radiogroup"
       aria-label={ariaLabel}
+      onKeyDown={onKeyDown}
       className={cn('inline-flex shrink-0 items-center gap-0.5 rounded-[10px] bg-white/[0.04] p-0.5', className)}
     >
-      {options.map((opt) => {
+      {options.map((opt, i) => {
         const active = opt.value === value;
         return (
           <button
@@ -162,6 +184,7 @@ export function Segmented<T extends string>({
             type="button"
             role="radio"
             aria-checked={active}
+            tabIndex={active || (!hasActive && i === 0) ? 0 : -1}
             title={opt.title}
             onClick={() => onChange(opt.value)}
             className={cn(
@@ -211,6 +234,7 @@ export function Switch({
         type="button"
         role="switch"
         aria-checked={checked}
+        aria-label={label ? undefined : title}
         disabled={disabled}
         onClick={() => onChange(!checked)}
         /* T3 Code ui/switch.tsx: thumb 16px → track 30×18, p-2px, black thumb when on, grey when off. */
@@ -228,40 +252,6 @@ export function Switch({
       </button>
       {label}
     </label>
-  );
-}
-
-/** Small pill-shaped toggle button with icon (toolbar usage). */
-export function ToggleChip({
-  active,
-  onClick,
-  icon,
-  children,
-  title,
-  disabled,
-}: {
-  active: boolean;
-  onClick: () => void;
-  icon?: ReactNode;
-  children?: ReactNode;
-  title?: string;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      title={title}
-      disabled={disabled}
-      onClick={onClick}
-      className={cn(
-        'inline-flex h-6 shrink-0 items-center gap-1 rounded-[8px] px-2 text-[11.5px] font-medium transition-colors active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40',
-        active ? 'bg-white/[0.12] text-fg' : 'bg-white/[0.04] text-muted hover:bg-white/[0.08] hover:text-fg',
-      )}
-    >
-      {icon}
-      {children}
-    </button>
   );
 }
 
@@ -363,14 +353,14 @@ function parseSelectChildren(children: ReactNode): ParsedSelectEntry[] {
       if (child.type === Fragment) {
         walk(child.props['children'] as ReactNode);
       } else if (child.type === 'optgroup') {
-        const label = String(child.props['label'] ?? '');
+        const label = nodeText(child.props['label'] as ReactNode);
         if (label) out.push({ kind: 'group', label });
         walk(child.props['children'] as ReactNode);
       } else if (child.type === 'option') {
         const rawVal = child.props['value'];
         const label = child.props['children'] as ReactNode;
         const textLabel = nodeText(label);
-        const value = rawVal !== undefined && rawVal !== null ? String(rawVal) : textLabel;
+        const value = rawVal !== undefined && rawVal !== null ? nodeText(rawVal as ReactNode) : textLabel;
         out.push({ kind: 'option', value, label, textLabel, disabled: Boolean(child.props['disabled']) });
       }
     }
@@ -419,6 +409,7 @@ export function Select({
   const [pos, setPos] = useState<{ top?: number; bottom?: number; left: number; minWidth: number; maxHeight: number } | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const listId = useId();
 
   useLayoutEffect(() => {
     if (!open || !triggerRef.current) return;
@@ -436,6 +427,20 @@ export function Select({
     );
   }, [open, entries.length]);
 
+  // The list grows with its labels (up to 380px): once measured, keep it inside the window.
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (!open || !pos || !el) return;
+    const left = Math.max(8, Math.min(pos.left, window.innerWidth - el.offsetWidth - 8));
+    if (left !== pos.left) setPos({ ...pos, left });
+  }, [open, pos]);
+
+  const listVisible = open && pos !== null;
+  useLayoutEffect(() => {
+    if (listVisible) listRef.current?.querySelector('[data-active]')?.scrollIntoView({ block: 'nearest' });
+  }, [listVisible, highlight]);
+
+  const typed = useRef({ text: '', at: 0 });
   const highlightRef = useRef(highlight);
   highlightRef.current = highlight;
   useEffect(() => {
@@ -472,6 +477,7 @@ export function Select({
         });
       } else if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
+        e.stopPropagation();
         const opt = options[highlightRef.current];
         if (opt && !opt.disabled) selectValue(opt.value);
       } else if (e.key === 'Home' || e.key === 'End') {
@@ -481,6 +487,22 @@ export function Select({
         if (first !== undefined) setHighlight(first);
       } else if (e.key === 'Tab') {
         setOpen(false);
+      } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        // Type-ahead like a native <select>; the key must not reach app shortcuts.
+        e.preventDefault();
+        e.stopPropagation();
+        const fresh = Date.now() - typed.current.at > 700;
+        const text = (fresh ? '' : typed.current.text) + e.key.toLowerCase();
+        typed.current = { text, at: Date.now() };
+        const start = highlightRef.current + (text.length === 1 ? 1 : 0);
+        for (let n = 0; n < options.length; n++) {
+          const i = (start + n) % options.length;
+          const opt = options[i]!;
+          if (!opt.disabled && opt.textLabel.trim().toLowerCase().startsWith(text)) {
+            setHighlight(i);
+            break;
+          }
+        }
       }
     };
     const onResize = () => setOpen(false);
@@ -522,15 +544,23 @@ export function Select({
         id={id}
         name={name}
         type="button"
+        role="combobox"
         disabled={disabled}
         title={title}
         aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        aria-activedescendant={open ? `${listId}-${highlight}` : undefined}
         style={style}
         onClick={(e) => {
           e.stopPropagation();
           if (!disabled) setOpen((o) => !o);
+        }}
+        onKeyDown={(e) => {
+          if (open || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+          e.preventDefault();
+          setOpen(true);
         }}
         className={cn(
           'inline-flex h-7 min-w-0 shrink items-center justify-between gap-2 rounded-[10px] border border-transparent bg-white/[0.04] ps-2.5 pe-2 text-left text-[12px] font-medium text-muted outline-none transition-colors hover:bg-white/[0.08] hover:text-fg focus-visible:ring-2 focus-visible:ring-white/25 disabled:pointer-events-none disabled:opacity-50',
@@ -550,8 +580,10 @@ export function Select({
         createPortal(
           <div
             ref={listRef}
+            id={listId}
             data-wb-ui
             role="listbox"
+            aria-label={ariaLabel}
             onMouseDown={(e) => e.stopPropagation()}
             onPointerDown={(e) => e.stopPropagation()}
             className="wb-dropdown-glass fixed z-[2100] max-w-[380px] overflow-y-auto rounded-[14px] border border-white/[0.1] p-1.5 shadow-[0_24px_72px_-16px_rgba(0,0,0,0.9)] animate-[wb-fade-in_0.12s_ease-out]"
@@ -585,8 +617,11 @@ export function Select({
                 <button
                   key={`o-${entry.value}-${idx}`}
                   type="button"
+                  id={`${listId}-${idx}`}
                   role="option"
                   aria-selected={selected}
+                  data-active={active || undefined}
+                  tabIndex={-1}
                   disabled={entry.disabled}
                   onMouseMove={() => !entry.disabled && setHighlight(idx)}
                   onClick={() => !entry.disabled && selectValue(entry.value)}
@@ -626,91 +661,40 @@ export function TextInput({ className, ...rest }: InputHTMLAttributes<HTMLInputE
   );
 }
 
-export function Field({
-  label,
-  hint,
-  children,
-  className,
-}: {
-  label: ReactNode;
-  hint?: ReactNode;
-  children: ReactNode;
-  className?: string;
-}) {
-  return (
-    <label className={cn('flex min-w-0 flex-col gap-1', className)}>
-      <span className="text-[11px] font-medium text-muted">{label}</span>
-      {children}
-      {hint && <span className="text-[11px] text-faint">{hint}</span>}
-    </label>
-  );
-}
-
 /* ------------------------------------------------------------------------ */
 /* Panel chrome                                                             */
 /* ------------------------------------------------------------------------ */
-
-export function PanelHeader({
-  icon,
-  title,
-  meta,
-  actions,
-  onDoubleClick,
-  className,
-}: {
-  icon?: ReactNode;
-  title: ReactNode;
-  meta?: ReactNode;
-  actions?: ReactNode;
-  onDoubleClick?: () => void;
-  className?: string;
-}) {
-  return (
-    <div
-      onDoubleClick={onDoubleClick}
-      className={cn(
-        'flex h-10 shrink-0 items-center gap-2 border-b border-line bg-canvas px-3 select-none',
-        className,
-      )}
-    >
-      {icon && <span className="text-muted">{icon}</span>}
-      <span className="text-[13px] font-semibold tracking-tight text-fg">{title}</span>
-      {meta && <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">{meta}</div>}
-      <div className="ml-auto flex shrink-0 items-center gap-1">{actions}</div>
-    </div>
-  );
-}
-
-export function Toolbar({ children, className }: { children: ReactNode; className?: string }) {
-  return (
-    <div
-      className={cn(
-        'flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line bg-canvas px-2 py-1.5',
-        className,
-      )}
-    >
-      {children}
-    </div>
-  );
-}
-
-export function ToolbarDivider() {
-  return <span className="mx-0.5 h-4 w-px shrink-0 bg-line" aria-hidden />;
-}
 
 export function EmptyState({
   icon,
   title,
   description,
   action,
+  compact,
   className,
 }: {
   icon?: ReactNode;
   title: ReactNode;
   description?: ReactNode;
   action?: ReactNode;
+  /** One row instead of a tall stack: for low areas such as the bottom panel. */
+  compact?: boolean;
   className?: string;
 }) {
+  if (compact) {
+    return (
+      <div className={cn('flex min-h-full w-full items-center justify-center gap-3 px-4 py-3', className)}>
+        {icon && (
+          <div className="flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-accent/10 text-accent-ink">{icon}</div>
+        )}
+        <div className="min-w-0 max-w-xl">
+          <div className="text-[13px] font-semibold text-fg">{title}</div>
+          {description && <div className="mt-0.5 text-[12px] leading-snug text-muted">{description}</div>}
+          {action && <div className="mt-2 flex items-center gap-2">{action}</div>}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={cn('flex min-h-full w-full flex-col items-center justify-center gap-2 p-6 text-center', className)}>
       {icon && (
@@ -793,61 +777,6 @@ export function Card({
   );
 }
 
-/** "Alle anzeigen ›" style text link. */
-export function LinkButton({ children, className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement>) {
-  return (
-    <button
-      type="button"
-      className={cn(
-        'inline-flex h-6 shrink-0 items-center gap-1 rounded-[8px] bg-white/[0.04] px-2 text-[11.5px] font-medium text-muted outline-none transition-colors active:scale-[0.97] hover:bg-white/[0.08] hover:text-fg disabled:pointer-events-none disabled:opacity-40',
-        className,
-      )}
-      {...rest}
-    >
-      {children}
-    </button>
-  );
-}
-
-/** Icon tile + title + subtitle on the left, meta on the right (to-do list style). */
-export function ListRow({
-  icon,
-  title,
-  subtitle,
-  meta,
-  onClick,
-  active,
-  className,
-}: {
-  icon?: ReactNode;
-  title: ReactNode;
-  subtitle?: ReactNode;
-  meta?: ReactNode;
-  onClick?: () => void;
-  active?: boolean;
-  className?: string;
-}) {
-  const Tag = onClick ? 'button' : 'div';
-  return (
-    <Tag
-      {...(onClick ? { type: 'button' as const, onClick } : {})}
-      className={cn(
-        'flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors',
-        onClick && 'hover:bg-white/[0.03]',
-        active && 'bg-accent/[0.07]',
-        className,
-      )}
-    >
-      {icon}
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px] font-medium text-fg">{title}</span>
-        {subtitle && <span className="mt-0.5 block truncate text-[12px] text-muted">{subtitle}</span>}
-      </span>
-      {meta && <span className="shrink-0 text-[11.5px] text-muted">{meta}</span>}
-    </Tag>
-  );
-}
-
 /* ------------------------------------------------------------------------ */
 /* T3 Code popover surface, search field, project monogram                   */
 /* ------------------------------------------------------------------------ */
@@ -861,7 +790,7 @@ export const POPOVER_SURFACE =
 
 /** T3 Code combobox item: min-h-7, rounded-sm, px-2 py-1, hover/highlight foreground/9%. */
 export const MENU_ITEM =
-  'flex min-h-8 w-full cursor-default items-center gap-2 rounded-lg px-2 py-1 text-left text-sm text-fg outline-none select-none hover:bg-white/[0.09] data-[highlighted=true]:bg-white/[0.09] disabled:pointer-events-none disabled:opacity-[0.64] [&_svg:not([class*=text-])]:text-muted [&_svg]:shrink-0';
+  'flex min-h-8 w-full cursor-default items-center gap-2 rounded-lg px-2 py-1 text-left text-sm text-fg outline-none select-none hover:bg-white/[0.09] focus-visible:bg-white/[0.09] data-[highlighted=true]:bg-white/[0.09] disabled:pointer-events-none disabled:opacity-[0.64] [&_svg:not([class*=text-])]:text-muted [&_svg]:shrink-0';
 
 /** T3 Code `ComboboxSearchInput`: underline that turns into the focus ring colour. */
 export function SearchInput({
@@ -1030,6 +959,50 @@ export const Z_INDEX = {
   palette: 'z-[2000]',
 } as const;
 
+const FOCUSABLE =
+  'a[href],button:not([disabled]),input:not([disabled]),textarea:not([disabled]),select:not([disabled]),[contenteditable="true"],[tabindex]';
+
+/**
+ * Keyboard focus for a modal: moves it in on open (unless a child already took it), keeps Tab inside
+ * and gives it back to the previously focused element on close.
+ */
+export function useDialogFocus(rootRef: RefObject<HTMLElement | null>): void {
+  // Read during the first render: children with autoFocus grab the focus before effects run.
+  const [previous] = useState(() => document.activeElement);
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    if (!root.contains(document.activeElement)) root.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab' || e.defaultPrevented) return;
+      const dialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+      if (dialogs[dialogs.length - 1] !== root) return;
+      const items = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+        (el) => el.tabIndex >= 0 && el.getClientRects().length > 0,
+      );
+      const first = items[0];
+      const last = items[items.length - 1];
+      const at = document.activeElement;
+      if (!first || !last) {
+        e.preventDefault();
+        root.focus();
+      } else if (e.shiftKey ? at === first || at === root || !root.contains(at) : at === last || !root.contains(at)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      const at = document.activeElement;
+      // Only hand focus back when nothing else took it meanwhile.
+      if (previous instanceof HTMLElement && previous.isConnected && (!at || at === document.body || root.contains(at))) {
+        previous.focus({ preventScroll: true });
+      }
+    };
+  }, [rootRef, previous]);
+}
+
 export function ModalShell({
   onClose,
   ariaLabel,
@@ -1050,6 +1023,7 @@ export function ModalShell({
   const rootRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  useDialogFocus(rootRef);
   useEffect(() => {
     if (!closeOnEscape) return;
     const onKey = (e: KeyboardEvent) => {
@@ -1069,11 +1043,12 @@ export function ModalShell({
       role="dialog"
       aria-modal="true"
       aria-label={ariaLabel}
+      tabIndex={-1}
       onMouseDown={(e) => {
         if (!disableBackdropClose && e.target === e.currentTarget) onClose();
       }}
       className={cn(
-        'fixed inset-0 flex items-center justify-center bg-black/75 p-3 backdrop-blur-xs sm:p-6',
+        'fixed inset-0 flex items-center justify-center bg-black/75 p-3 backdrop-blur-xs outline-none sm:p-6',
         zIndexClass,
       )}
     >

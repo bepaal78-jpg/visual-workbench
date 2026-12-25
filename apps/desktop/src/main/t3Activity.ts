@@ -80,7 +80,12 @@ export class T3Activity {
   private threadId: string | null = null;
   /** Per run: newest updated_at already seen. */
   private seen = new Map<string, string>();
-  private stepStatus = new Map<string, string>();
+  /** Per step: status + locating hints last reported (a diff that arrives late counts as news). */
+  private stepKey = new Map<string, string>();
+  /** Local runs that just ended → read until then; their last edits are written with or after the end. */
+  private ending = new Map<string, { threadId: string; until: number }>();
+  private endPoll: NodeJS.Timeout | null = null;
+  private runThreads = new Map<string, string>();
   private remoteBurstAt = 0;
   private remoteBurstCount = 0;
   /** Local runs that already touched this project (stay "ours" while they run). */
@@ -106,7 +111,8 @@ export class T3Activity {
   reset(): void {
     this.steps = [];
     this.seen.clear();
-    this.stepStatus.clear();
+    this.stepKey.clear();
+    this.ending.clear();
     this.running = false;
     this.threadId = null;
     this.ownedRuns.clear();
@@ -124,11 +130,19 @@ export class T3Activity {
     if (this.updateRunning()) this.deps.onChange(this.getInfo(), []);
   }
 
-  /** Records a step; true if it is new or its status changed. */
+  /** Records a step; true if it is new, its status changed or its content only now became known. */
   private ingest(step: AiActivityStep): boolean {
-    if (this.stepStatus.get(step.id) === step.status) return false;
-    this.stepStatus.set(step.id, step.status);
-    if (this.stepStatus.size > 2000) this.stepStatus.delete(this.stepStatus.keys().next().value!);
+    const key = `${step.status}|${(step.fragments ?? []).join('|')}`;
+    if (this.stepKey.get(step.id) === key) return false;
+    this.stepKey.set(step.id, key);
+    if (this.stepKey.size > 2000) this.stepKey.delete(this.stepKey.keys().next().value!);
+    if (step.file && (step.kind === 'edit' || step.kind === 'write')) {
+      // The file mirror was faster and already listed this edit: replace its entry.
+      const file = norm(step.file);
+      const at = Date.parse(step.at) || Date.now();
+      const twin = this.steps.findIndex((s) => s.id.startsWith('mirror:') && s.file && norm(s.file) === file && Math.abs(Date.parse(s.at) - at) < 5000);
+      if (twin >= 0) this.steps.splice(twin, 1);
+    }
     const idx = this.steps.findIndex((s) => s.id === step.id);
     if (idx >= 0) this.steps[idx] = step;
     else this.steps.unshift(step);
@@ -158,7 +172,13 @@ export class T3Activity {
     const fresh: AiActivityStep[] = [];
     let changed = false;
     const live = new Set(tick.runs.map((r) => r.runId));
-    for (const k of this.remoteOwned) if (!live.has(k)) this.remoteOwned.delete(k);
+    // Ended runs stay "ours" for a while: their last edits arrive after the run is over.
+    for (const k of this.remoteOwned) {
+      if (this.remoteOwned.size <= 100) break;
+      if (!live.has(k)) this.remoteOwned.delete(k);
+    }
+    // Server clock → our clock, otherwise a skewed server makes every step look old (or from the future).
+    const skew = typeof tick.now === 'number' && Number.isFinite(tick.now) ? Date.now() - tick.now : 0;
     for (const r of tick.runs) if (r.ours) this.remoteOwned.add(r.runId);
     for (const item of tick.items) {
       const runId = String(item['runId'] ?? '');
@@ -169,14 +189,16 @@ export class T3Activity {
       const cmd = String(item['command'] ?? '');
       const mine = this.remoteOwned.has(runId) || (serverFile ? insideRemote(serverFile) : false) || (cmd !== '' && cmd.includes(root + '/'));
       if (!mine) continue;
-      if (!live.has(runId)) continue;
       this.remoteOwned.add(runId);
+      const at = Date.parse(step.at);
+      if (skew && at) step.at = new Date(at + skew).toISOString();
       if (serverFile) step.file = mapFile(serverFile) ?? serverFile;
       if (this.ingest(step)) {
         fresh.push(step);
         changed = true;
       }
     }
+    // Runs still live but no longer listed as ours keep counting: they touched this project before.
     const active = tick.runs.find((r) => this.remoteOwned.has(r.runId));
     this.remoteThread = active ? active.threadId : null;
     if (this.updateRunning()) changed = true;
@@ -197,7 +219,11 @@ export class T3Activity {
       const fresh: AiActivityStep[] = [];
       let changed = false;
       let activeThread: string | null = null;
-      for (const run of runs) {
+      const live = new Set(runs.map((r) => r.runId));
+      const now = Date.now();
+      for (const [runId, e] of this.ending) if (live.has(runId) || e.until < now) this.ending.delete(runId);
+      const ended = [...this.ending].map(([runId, e]) => ({ runId, threadId: e.threadId }));
+      for (const run of [...runs, ...ended]) {
         const since = this.seen.get(run.runId) ?? '';
         const rows = db
           .prepare(
@@ -224,7 +250,7 @@ export class T3Activity {
                       json_extract(payload_json, '$.input.content')
                     ), 1, 6000) END AS added
                FROM orchestration_v2_projection_turn_items
-              WHERE run_id = ? AND updated_at > ? AND type IN ('file_change', 'dynamic_tool', 'command_execution')
+              WHERE run_id = ? AND updated_at >= ? AND type IN ('file_change', 'dynamic_tool', 'command_execution')
               ORDER BY ordinal`,
           )
           .all(run.runId, since);
@@ -243,22 +269,27 @@ export class T3Activity {
           }
         }
         this.seen.set(run.runId, newest);
-        if (!activeThread && (threads.has(run.threadId) || this.ownedRuns.has(run.runId))) activeThread = run.threadId;
+        if (!activeThread && live.has(run.runId) && (threads.has(run.threadId) || this.ownedRuns.has(run.runId))) activeThread = run.threadId;
       }
       this.localThread = activeThread;
       if (this.updateRunning()) changed = true;
-      // Forget cursors of finished runs and bound stepStatus cache.
-      const live = new Set(runs.map((r) => r.runId));
-      for (const k of this.seen.keys()) if (!live.has(k)) this.seen.delete(k);
-      for (const k of this.ownedRuns) if (!live.has(k)) this.ownedRuns.delete(k);
-      if (this.stepStatus.size > 200) {
-        const excess = this.stepStatus.size - 200;
-        let dropped = 0;
-        for (const k of this.stepStatus.keys()) {
-          this.stepStatus.delete(k);
-          if (++dropped >= excess) break;
-        }
+      this.runThreads = new Map([...this.runThreads, ...runs.map((r) => [r.runId, r.threadId] as const)]);
+      for (const [runId, threadId] of this.runThreads) {
+        if (live.has(runId)) continue;
+        this.runThreads.delete(runId);
+        this.ending.set(runId, { threadId, until: now + 4000 });
       }
+      if (this.ending.size && !this.endPoll) {
+        this.endPoll = setTimeout(() => {
+          this.endPoll = null;
+          this.poll();
+        }, 1000);
+        this.endPoll.unref?.();
+      }
+      // Forget cursors of finished runs.
+      const keep = (k: string): boolean => live.has(k) || this.ending.has(k);
+      for (const k of this.seen.keys()) if (!keep(k)) this.seen.delete(k);
+      for (const k of this.ownedRuns) if (!keep(k)) this.ownedRuns.delete(k);
       if (changed) this.deps.onChange(this.getInfo(), fresh);
     } catch (err) {
       this.deps.log('ai activity read failed:', (err as Error).message);
@@ -267,8 +298,11 @@ export class T3Activity {
     }
   }
 
-  /** A file of the (remote) project changed through the mirror – the AI on the server edited it. */
-  noteRemoteFileChange(file: string, added = ''): void {
+  /**
+   * A project file really changed on disk (server mirror / local watcher). `diff` = what changed.
+   * This is the moment the preview updates, so a step that was already listed is reported again.
+   */
+  noteRemoteFileChange(file: string, diff = ''): void {
     // A burst (checkout, install, generator) is no AI edit worth a step each: at most 12 per 2 s.
     const nowMs = Date.now();
     if (nowMs - this.remoteBurstAt > 2000) {
@@ -276,13 +310,20 @@ export class T3Activity {
       this.remoteBurstCount = 0;
     }
     if (++this.remoteBurstCount > 12) return;
-    const at = new Date().toISOString();
-    const id = `mirror:${norm(file)}:${Math.floor(Date.now() / 1500)}`;
-    if (this.steps.some((s) => s.id === id)) return;
-    // Already shown live by the server-side activity reader: no duplicate "Geändert" step.
+    const at = new Date(nowMs).toISOString();
+    const id = `mirror:${norm(file)}:${nowMs}`;
+    const frags = diff ? stepFragments(file, addedLinesOfDiff(diff), diff) : [];
+    // Already listed (live activity reader or an earlier save): no second entry, only a fresh location.
     const key = norm(file);
-    if (this.steps.some((s) => s.file && norm(s.file) === key && Date.now() - (Date.parse(s.at) || 0) < 20_000)) return;
-    const frags = added ? stepFragments(file, added) : [];
+    const known = this.steps.find(
+      (s) => (s.kind === 'edit' || s.kind === 'write') && s.file && norm(s.file) === key && nowMs - (Date.parse(s.at) || 0) < 20_000,
+    );
+    if (known) {
+      if (frags.length && !known.fragments?.length) known.fragments = frags;
+      if (known.id.startsWith('mirror:')) known.at = at;
+      this.deps.onChange(this.getInfo(), [{ ...known, status: 'completed', fragments: frags.length ? frags : known.fragments, at }]);
+      return;
+    }
     const step: AiActivityStep = {
       id,
       threadId: this.threadId ?? 'remote',

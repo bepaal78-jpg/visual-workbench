@@ -384,9 +384,10 @@ function CommentPopover({
     return () => window.removeEventListener('resize', place);
   }, [anchorEl, rect]);
 
+  const placed = pos !== null;
   useEffect(() => {
-    taRef.current?.focus();
-  }, [pos === null]);
+    if (placed) taRef.current?.focus();
+  }, [placed]);
 
   const submit = async (sendNow: boolean, kindOverride?: AnnotationKind) => {
     if (saving) return;

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { UIAnnotation, WorkbenchConfig } from '@visual-workbench/core';
@@ -14,8 +14,6 @@ import type { VersionMeta } from './versions.js';
  *  - per-project UI/preview configuration (`activeDesktopPresetId`, `activeMobileProfileId`, layout, dark mode, …);
  *  - `version-meta.json` (custom version names and recently switched live versions).
  */
-
-export const SYNC_DIR = '~/.t3-workbench/sync';
 
 const PORTABLE_CONFIG_KEYS = [
   'framework',

@@ -195,6 +195,7 @@ export function MobileVersionSwitcher() {
                     busy={busyId === v.id}
                     disabled={!ok}
                     icon={v.group === 'page' ? <FileCode2 size={13} /> : v.remote ? <Cloud size={13} /> : <Layers size={13} />}
+                    userName
                     name={v.name}
                     detail={ok ? [v.detail, relativeTime(v.modifiedAt)].filter(Boolean).join(' · ') : 'kein fertiger Build – nur über den Desktop-Schalter (für beide)'}
                     onClick={() => void show(v)}
@@ -218,6 +219,7 @@ function Item({
   disabled,
   icon,
   name,
+  userName,
   detail,
   onClick,
 }: {
@@ -226,6 +228,7 @@ function Item({
   disabled?: boolean;
   icon: React.ReactNode;
   name: string;
+  userName?: boolean;
   detail?: string;
   onClick: () => void;
 }) {
@@ -242,7 +245,7 @@ function Item({
     >
       <span className="shrink-0 text-muted">{busy ? <Loader2 size={13} className="animate-spin" /> : icon}</span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[12px] font-medium">{name}</span>
+        <span className="block truncate text-[12px] font-medium" data-no-i18n={userName || undefined}>{name}</span>
         {detail && <span className="block truncate text-[10.5px] text-faint">{detail}</span>}
       </span>
     </button>

@@ -200,6 +200,10 @@ export class DevServerManager extends EventEmitter<DevServerManagerEvents> {
   /** Server run over SSH: a dropped connection (exit 255) is retried a few times. */
   private remoteRun = false;
   private sshRetries = 0;
+  /** Crashes reported by the server's supervisor (our own child, the log connection, stays alive). */
+  private crashes = 0;
+  private lastCrashAt = 0;
+  private slowReported = false;
   /** Next restart only re-attaches (dropped connection) – the server side keeps running. */
   private reconnecting = false;
   /** Next start was requested as a real restart (user) – replace a still running server-side process. */
@@ -322,6 +326,8 @@ export class DevServerManager extends EventEmitter<DevServerManagerEvents> {
     this.urlLocked = { desktop: Boolean(options.desktopUrl), mobile: Boolean(options.mobileUrl) };
     this.urlFromLog = false;
     this.probeAttempts = 0;
+    this.crashes = 0;
+    this.slowReported = false;
     this.runLogStart = this.logs.length;
     this.pendingSince = null;
     this.lastFileChangeAt = null;
@@ -335,6 +341,7 @@ export class DevServerManager extends EventEmitter<DevServerManagerEvents> {
       mobileUrl: options.mobileUrl ?? options.desktopUrl ?? null,
       detectedUrls: [],
       errorMessage: null,
+      phase: command && INSTALL_PREFIX.test(command) ? 'installing' : null,
     });
 
     if (!command) {
@@ -559,7 +566,15 @@ export class DevServerManager extends EventEmitter<DevServerManagerEvents> {
    * Resolves on the next completed reload (or immediately when a reload finished within
    * `recentReloadWindowMs` and no newer change is pending). Never sleeps blindly.
    */
-  waitForReload(timeoutMs = 5000): Promise<WaitForReloadResult> {
+  async waitForReload(timeoutMs = 5000): Promise<WaitForReloadResult> {
+    // Edit → immediate wait: give the watcher time to see the edit, else the previous reload answers for it.
+    if (this.isRunning() && this.pendingSince === null && this.lastReloadAtMs !== null && Date.now() - this.lastReloadAtMs <= this.opts.recentReloadWindowMs) {
+      await new Promise((r) => setTimeout(r, Math.min(timeoutMs, this.opts.watchDebounceMs + 80)));
+    }
+    return this.waitForReloadSignal(timeoutMs);
+  }
+
+  private waitForReloadSignal(timeoutMs: number): Promise<WaitForReloadResult> {
     const startedAt = Date.now();
     if (!this.isRunning()) {
       return Promise.resolve({
@@ -648,6 +663,8 @@ export class DevServerManager extends EventEmitter<DevServerManagerEvents> {
     if (!line.trim()) return;
     // SSH tunnel (dev server on the server): readiness probes before the server listens – noise.
     if (/^channel \d+: open failed: connect failed/.test(line)) return;
+    if (this.onSupervisorLine(line)) return;
+    if (this.state.phase === 'installing' && /^> \S+.* \S+$/.test(line)) this.setState({ phase: null }); // npm run header: install is done
     const signal = classifyLogLine(this.state.framework, line);
     // Compilers (tsc, esbuild, webpack) print their errors on stdout: those count too.
     const looksError =
@@ -661,7 +678,7 @@ export class DevServerManager extends EventEmitter<DevServerManagerEvents> {
 
     switch (signal) {
       case 'ready':
-        this.markReady();
+        if (this.crashes < 2) this.markReady();
         break;
       case 'reload-start':
         if (this.state.status !== 'starting') this.beginReload('log');
@@ -677,6 +694,48 @@ export class DevServerManager extends EventEmitter<DevServerManagerEvents> {
       default:
         break;
     }
+  }
+
+  /** Lines of the supervisor on the server (remoteDevScript): install progress and crashes. */
+  private onSupervisorLine(line: string): boolean {
+    if (!line.startsWith('[workbench] ')) return false;
+    const crash = /^\[workbench\] Dev-Server abgestürzt \(Code (-?\d+)\)/.exec(line);
+    this.pushLog(crash ? 'stderr' : 'system', line, !!crash || line.includes('konnten nicht installiert'));
+    if (/Pakete fehlen/.test(line)) this.setState({ phase: 'installing' });
+    else if (/Pakete installiert|Pakete konnten nicht/.test(line)) this.setState({ phase: null });
+    if (!crash) return true;
+    const now = Date.now();
+    this.crashes = now - this.lastCrashAt > 120_000 ? 1 : this.crashes + 1;
+    this.lastCrashAt = now;
+    // It was up and died: back to "starting" until the page answers again.
+    if (this.child && (this.state.status === 'running' || this.state.status === 'reloading')) {
+      this.setState({ status: 'starting' });
+      this.probeAttempts = 0;
+      this.startedAtMs = now;
+      if (!this.readyProbeTimer) this.scheduleReadyProbe(this.child, 1500);
+    }
+    return true;
+  }
+
+  /** Waiting for the page: starting, or reported as failed while the server still retries by itself. */
+  private isWaiting(): boolean {
+    return this.state.status === 'starting' || (this.state.status === 'error' && (this.crashes > 0 || this.slowReported));
+  }
+
+  /** The page did not answer: after repeated crashes (or 10 silent minutes) say so instead of "starting" forever. */
+  private reportStuck(url: string): void {
+    if (this.state.status !== 'starting') return;
+    let msg = '';
+    if (this.crashes >= 3) {
+      msg = `Dev-Server stürzt beim Start immer wieder ab – ${this.crashHint() ?? 'Grund steht im Log'}`;
+    } else if (!this.slowReported && Date.now() - this.startedAtMs > 10 * 60_000) {
+      this.slowReported = true;
+      msg = `Dev-Server läuft, aber ${url} antwortet seit 10 Minuten nicht (falscher Port?).`;
+    }
+    if (!msg) return;
+    this.pushLog('system', msg, true);
+    this.setState({ status: 'error', errorMessage: msg, phase: null });
+    this.resolveWaiters({ reloaded: false, errorMessage: msg });
   }
 
   private onUrlDetected(url: string): void {
@@ -705,7 +764,8 @@ export class DevServerManager extends EventEmitter<DevServerManagerEvents> {
     }
     this.urlFromLog = true;
     if (Object.keys(patch).length) this.setState(patch);
-    if (this.state.status === 'starting') this.markReady();
+    // Repeated crashes: only a real answer counts, not the URL it prints before dying.
+    if (this.state.status === 'starting' && this.crashes < 2) this.markReady();
   }
 
   private probeUrl(): string | null {
@@ -726,14 +786,8 @@ export class DevServerManager extends EventEmitter<DevServerManagerEvents> {
     if (!this.fetchImpl) return;
     this.readyProbeTimer = setTimeout(() => {
       this.readyProbeTimer = null;
-      if (this.child !== child || this.state.status !== 'starting') return;
+      if (this.child !== child || !this.isWaiting()) return;
       const url = this.probeUrl();
-      // Very long silent start without a reachable URL (wrong port, no output): don't hang forever.
-      if (Date.now() - this.startedAtMs > 10 * 60_000) {
-        this.pushLog('system', 'Server antwortet nach 10 Minuten noch nicht – Status wird trotzdem auf "running" gesetzt.');
-        this.markReady();
-        return;
-      }
       if (!url) {
         this.scheduleReadyProbe(child, this.nextProbeDelayMs());
         return;
@@ -744,25 +798,29 @@ export class DevServerManager extends EventEmitter<DevServerManagerEvents> {
         .then((res) => {
           clearTimeout(t);
           void res.body?.cancel().catch(() => undefined);
-          if (this.child === child && this.state.status === 'starting') {
+          if (this.child === child && this.isWaiting()) {
             this.pushLog('system', `Seite antwortet (${res.status}) – Vorschau wird geladen.`);
             this.markReady();
+            this.crashes = 0; // after markReady: isWaiting() needs it to leave the error state
           }
         })
         .catch(() => {
           clearTimeout(t);
-          if (this.child === child && this.state.status === 'starting') this.scheduleReadyProbe(child, this.nextProbeDelayMs());
+          if (this.child !== child || !this.isWaiting()) return;
+          this.reportStuck(url);
+          this.scheduleReadyProbe(child, this.nextProbeDelayMs());
         });
     }, delayMs);
     this.readyProbeTimer.unref?.();
   }
 
   private markReady(): void {
-    if (this.state.status !== 'starting') return;
+    if (!this.isWaiting()) return;
     this.sshRetries = 0;
+    this.slowReported = false;
     if (this.readyFallbackTimer) clearTimeout(this.readyFallbackTimer);
     this.readyFallbackTimer = null;
-    const patch: Partial<DevServerState> = { status: 'running' };
+    const patch: Partial<DevServerState> = { status: 'running', errorMessage: null, phase: null };
     // Fall back to the framework default URL when the server never printed one.
     if (!this.state.desktopUrl && this.detection?.desktopUrl) patch.desktopUrl = this.detection.desktopUrl;
     if (!this.state.mobileUrl && (patch.desktopUrl ?? this.state.desktopUrl)) patch.mobileUrl = patch.desktopUrl ?? this.state.desktopUrl;
@@ -882,9 +940,12 @@ export class DevServerManager extends EventEmitter<DevServerManagerEvents> {
     const recent = currentLogs.slice(-40).map((l) => l.text).join('\n');
     if (/enable Developer Mode|symlink support/i.test(recent)) return 'Windows-Entwicklermodus fehlt (Einstellungen → Für Entwickler → Entwicklermodus).';
     if (/EADDRINUSE|address already in use|Port \d+ is (already )?in use/i.test(recent)) return 'Port ist schon belegt – anderer Dev-Server läuft noch.';
-    if (/is not recognized as an internal or external command|nicht als interner oder externer Befehl|ist entweder falsch geschrieben|command not found|ENOENT/i.test(recent)) return 'Befehl nicht gefunden – Werkzeug (z. B. Node/Flutter) fehlt oder ist nicht im PATH.';
+    if (/is not recognized as an internal or external command|nicht als interner oder externer Befehl|ist entweder falsch geschrieben|command not found|: not found$|ENOENT/im.test(recent)) {
+      const cmd = /(?:^|: )([\w@./-]+): (?:command )?not found$/m.exec(recent)?.[1];
+      return cmd ? `Befehl "${cmd}" nicht gefunden – Pakete unvollständig oder Werkzeug fehlt.` : 'Befehl nicht gefunden – Werkzeug (z. B. Node/Flutter) fehlt oder ist nicht im PATH.';
+    }
     if (/Cannot find module|MODULE_NOT_FOUND/i.test(recent)) return 'Abhängigkeiten fehlen – npm install ausführen.';
-    const err = currentLogs.slice(-20).reverse().find((l) => l.isError && l.stream !== 'system' && (l.text ?? '').trim());
+    const err = currentLogs.slice(-20).reverse().find((l) => l.isError && l.stream !== 'system' && !l.text.startsWith('[workbench]') && l.text.trim());
     return err ? (err.text ?? '').trim().slice(0, 180) : null;
   }
 
@@ -989,6 +1050,8 @@ export class DevServerManager extends EventEmitter<DevServerManagerEvents> {
 }
 
 /** package.json without node_modules, and the dev command runs through a JS package manager / npx. */
+const INSTALL_PREFIX = /^\s*(?:npm|pnpm|yarn|bun)\s+(?:install|ci)\b/;
+
 function needsNodeInstall(cwd: string, command: string): boolean {
   const trimmed = command.trim();
   if (!/^(npm|pnpm|yarn|bun|npx)\b/.test(trimmed)) return false;

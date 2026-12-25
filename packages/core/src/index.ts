@@ -6,3 +6,4 @@ export * from './rpc.js';
 export * from './whiteboard.js';
 export * from './i18n.js';
 export * from './chatTools.js';
+export * from './uiFile.js';

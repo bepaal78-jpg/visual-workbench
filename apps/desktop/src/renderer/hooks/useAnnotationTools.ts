@@ -223,11 +223,17 @@ export function useAnnotationTools({ surface, frameRef, deviceLabel, getRoute, c
       if (want !== routeKey(currentPath) && /^(\/|https?:\/\/)/.test(a.routeOrActivity)) {
         await frame.executeJavaScript(`location.assign(${JSON.stringify(a.routeOrActivity)}), true`).catch(() => null);
         // wait for the page (and a single-page app's view) to arrive
-        for (let i = 0; i < 40 && !cancelled; i++) {
+        let arrived = false;
+        for (let i = 0; i < 40 && !cancelled && !arrived; i++) {
           await new Promise((r) => setTimeout(r, 250));
           const url = frameRef?.current?.getURL();
-          if (url && routeKey(getRoute()) === want && (await frameRef?.current?.executeJavaScript('document.readyState')) === 'complete') break;
+          arrived =
+            Boolean(url) &&
+            routeKey(getRoute()) === want &&
+            (await frameRef?.current?.executeJavaScript('document.readyState').catch(() => null)) === 'complete';
         }
+        // Never point at a look-alike element on another page (redirect to a login, page gone …).
+        if (cancelled || !arrived) return;
         await new Promise((r) => setTimeout(r, 300));
       }
       const ctx = a.domContext ?? a.anchor;

@@ -4,6 +4,23 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.105] - 2026-12-25
+
+### Added
+- Every UI file the AI changes is shown right away in the desktop and phone preview, while the AI keeps working on other files; the AI pointer goes to the element that actually changed.
+- Agents can click, type, scroll and place markers by `target` (CSS selector or visible text; on a real phone resource id or text) instead of guessing coordinates.
+- A preview the AI needs is shown by itself when it is hidden or the whiteboard is open.
+
+### Fixed
+- "Workbench not reachable" although it was running: long waits for the dev server are now split into short calls, and a dropped connection is retried.
+- A dev server that keeps crashing, or whose packages are missing, no longer stays on "Starting…": packages are installed, and the reason is shown.
+- With the phone view hidden, the AI worked in an invisible 110 px wide page and its clicks had no effect. Clicks also land correctly on phone pages that are shown zoomed out.
+- Pages without their own background showed black text on black; they now get the same white (or dark) canvas as in Chrome.
+- `workbench_wait_for_reload` no longer reports the previous reload right after an edit and waits until the page shows the change.
+- Phone (adb): starting an app no longer changes the auto-rotate setting; umlauts, accents, quotes and `%s` arrive correctly when typing; pairing, connection, install and start errors are explained in plain words.
+- Workbench shortcuts keep working after clicking into a preview; the marker list has enough room; dialogs keep the keyboard focus; user texts such as whiteboard cards are no longer translated.
+- Detached windows open on a connected monitor when their old one is gone. The embedded T3 view compares the whole origin instead of a prefix.
+
 ## [0.1.104] - 2026-12-21
 
 ### Fixed
@@ -140,7 +157,8 @@ First public release.
 - Built-in MCP server, so agents can see and drive the previews.
 - Remote projects over SSH, mirrored on your PC.
 
-[Unreleased]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.103...HEAD
+[Unreleased]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.105...HEAD
+[0.1.105]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.104...v0.1.105
 [0.1.104]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.103...v0.1.104
 [0.1.103]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.102...v0.1.103
 [0.1.102]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.101...v0.1.102

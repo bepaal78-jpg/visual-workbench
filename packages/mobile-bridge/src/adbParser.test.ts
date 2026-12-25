@@ -15,6 +15,11 @@ import {
 import type { ExecFn, ExecResult } from './index.js';
 
 describe('parseAdbDevicesOutput', () => {
+  it('keeps the space in the mDNS name of a phone announced twice', () => {
+    const [d] = parseAdbDevicesOutput('List of devices attached\nadb-R5C1-abc (2)._adb-tls-connect._tcp device product:e1 model:SM_S921B device:e1s transport_id:4\n');
+    assert.deepEqual(d, { serial: 'adb-R5C1-abc (2)._adb-tls-connect._tcp', model: 'SM S921B', state: 'device' });
+  });
+
   it('parses detailed device lines', () => {
     const out = [
       'List of devices attached',
@@ -306,5 +311,11 @@ describe('decodeXmlEntities', () => {
   it('keeps out-of-range numeric entities instead of throwing', () => {
     assert.equal(decodeXmlEntities('a&#x110000;b&#99999999999;c&#65;'), 'a&#x110000;b&#99999999999;cA');
     assert.doesNotThrow(() => parseUiAutomatorXml('<hierarchy><node text="&#x110000;" bounds="[0,0][100,100]" class="Text"/></hierarchy>'));
+  });
+
+  it('reads attributes in single quotes (Android uses them when the value contains a double quote)', () => {
+    const [el] = parseUiAutomatorXml(`<hierarchy><node index="0" text='it&apos;s "x" a=b &lt;c&gt;' resource-id="id/t" class="android.widget.EditText" bounds="[0,0][100,40]" /></hierarchy>`);
+    assert.equal(el!.textPreview, `it's "x" a=b <c>`);
+    assert.equal(el!.tagName, 'android.widget.EditText');
   });
 });

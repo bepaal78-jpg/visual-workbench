@@ -12,13 +12,25 @@
  * document coordinates so scrolling needs no JS.
  */
 
+/**
+ * One recently changed element. `first`/`n` count its bursts, so clocks and tickers that change on
+ * their own can be told apart from an edit. `attr` = only its class attribute changed (weak hint).
+ */
+interface AiMutation {
+  at: number;
+  first: number;
+  n: number;
+  el: Element;
+  attr: boolean;
+}
+
 /** Installed on every dom-ready: remembers which elements changed recently (HMR patches). */
 export function AI_WATCH_FN(): void {
-  const w = window as unknown as { __wbAiMut?: { at: number; el: Element }[]; __wbAiObs?: MutationObserver };
+  const w = window as unknown as { __wbAiMut?: AiMutation[]; __wbAiObs?: MutationObserver };
   if (w.__wbAiObs) return;
-  const log: { at: number; el: Element }[] = [];
+  const log: AiMutation[] = [];
   w.__wbAiMut = log;
-  const opts = { childList: true, subtree: true, characterData: true };
+  const opts = { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class'] };
   // Same-origin iframes (e.g. an embedded phone UI) report their changes into the same log.
   const hookFrame = (f: HTMLIFrameElement) => {
     const attach = () => {
@@ -43,10 +55,18 @@ export function AI_WATCH_FN(): void {
       const r = records[i]!;
       const el = r.target.nodeType === 1 ? (r.target as Element) : r.target.parentElement;
       if (el && (!h || (el !== h && !h.contains(el)))) {
-        const last = log[log.length - 1];
-        if (!last || last.el !== el || now - last.at >= 50) {
-          log.push({ at: now, el });
-          if (log.length > 40) log.shift();
+        const attr = r.type === 'attributes';
+        const k = log.findIndex((m) => m.el === el && m.attr === attr);
+        const old = k >= 0 ? log[k]! : null;
+        if (!old) {
+          log.push({ at: now, first: now, n: 1, el, attr });
+          if (log.length > 80) log.shift();
+        } else if (now !== old.at) {
+          if (now - old.at > 10000) {
+            old.first = now;
+            old.n = 1;
+          } else if (now - old.at >= 200) old.n++;
+          old.at = now;
         }
       }
       if (r.addedNodes.length > 0) {
@@ -77,6 +97,10 @@ export interface AiDrawPayload {
   frame: boolean;
   /** Show nothing at all when the change can't be located (no parked pointer). */
   onlyIfFound?: boolean;
+  /** An intermediate try: when nothing is found yet, leave the pointer exactly as it is. */
+  keepOnMiss?: boolean;
+  /** Early try: only places that provably belong to the edit, no unrelated page change. */
+  strict?: boolean;
 }
 
 export function AI_DRAW_FN(p: AiDrawPayload): { found: boolean; how: string; rect?: { x: number; y: number; w: number; h: number } } {
@@ -179,25 +203,31 @@ export function AI_DRAW_FN(p: AiDrawPayload): { found: boolean; how: string; rec
     }
   }
   // 1. Recent mutations (HMR) → union of the changed elements' boxes.
-  const log = ((window as unknown as { __wbAiMut?: { at: number; el: Element }[] }).__wbAiMut ?? []).filter((m) => m.at >= p.since && m.el.isConnected);
-  if (!target && log.length) {
+  //    Elements that keep changing by themselves (clock, ticker, animation) are not the edit.
+  const log = ((window as unknown as { __wbAiMut?: AiMutation[] }).__wbAiMut ?? []).filter(
+    (m) => m.at >= p.since && m.el.isConnected && !(m.n >= 4 && m.at - m.first > 800 && (m.at - m.first) / (m.n - 1) < 2500)
+  );
+  const fromMutations = (attr: boolean): DOMRect | null => {
     let box: { l: number; t: number; r: number; b: number } | null = null;
     for (const m of log) {
+      if (m.attr !== attr) continue;
       const r = visible(m.el);
       if (!r || tooBig(r)) continue;
       box = box
         ? { l: Math.min(box.l, r.left), t: Math.min(box.t, r.top), r: Math.max(box.r, r.right), b: Math.max(box.b, r.bottom) }
         : { l: r.left, t: r.top, r: r.right, b: r.bottom };
     }
-    if (box && (box.r - box.l) * (box.b - box.t) <= vw * vh * 0.7) {
-      target = new DOMRect(box.l, box.t, box.r - box.l, box.b - box.t);
-      how = 'mutation';
-    }
-  }
+    return box && (box.r - box.l) * (box.b - box.t) <= vw * vh * 0.7 ? new DOMRect(box.l, box.t, box.r - box.l, box.b - box.t) : null;
+  };
+  //    The edit's own text is the better proof, so with known texts this waits for step 2.
+  const named = p.texts.length > 0 || p.classes.length > 0;
+  if (!target && !named && (target = fromMutations(false))) how = 'mutation';
+  // 'text' may still be the old page; inside an element that just changed it is the edit itself.
+  const changed = log.filter((m) => !m.attr).map((m) => m.el);
   // 2. Visible text containing a fragment of the edit: per fragment the smallest matching element;
   //    several fragments (e.g. a new card's title + price) → their closest common container.
   if (!target && p.texts.length) {
-    const bestOf = new Map<string, { el: Element; r: DOMRect; area: number }>();
+    const bestOf = new Map<string, { el: Element; r: DOMRect; area: number; hot: boolean }>();
     let seen = 0;
     for (const doc of docs) {
       if (!doc.body) continue;
@@ -215,9 +245,10 @@ export function AI_DRAW_FN(p: AiDrawPayload): { found: boolean; how: string; rec
         const r = visible(el);
         if (!r) continue;
         const area = r.width * r.height;
+        const hot = changed.some((c) => c.contains(el));
         for (const f of hits) {
           const cur = bestOf.get(f);
-          if (!cur || area < cur.area) bestOf.set(f, { el, r, area });
+          if (!cur || (hot !== cur.hot ? hot : area < cur.area)) bestOf.set(f, { el, r, area, hot });
         }
       }
     }
@@ -236,28 +267,33 @@ export function AI_DRAW_FN(p: AiDrawPayload): { found: boolean; how: string; rec
         target = first ? first.r : null;
       }
     }
-    if (target) how = 'text';
+    if (target) how = [...bestOf.values()].some((b) => b.hot) ? 'mutation' : 'text';
   }
-  // 3. Class names the edit introduced.
+  // 3. Class names the edit introduced: the rarest one wins. A class that is all over the page
+  //    (`flex`, `items-center`) says nothing about the place, so it is not used at all.
   if (!target && p.classes.length) {
+    let fewest = 9;
     for (const c of p.classes) {
-      let el: Element | null = null;
+      const els: Element[] = [];
       for (const doc of docs) {
         try {
-          el = doc.querySelector(`.${CSS.escape(c)}`);
+          els.push(...Array.from(doc.querySelectorAll(`.${CSS.escape(c)}`)).filter((e) => !host.contains(e)));
         } catch {
-          el = null;
+          /* not a valid class name */
         }
-        if (el) break;
       }
-      const r = el ? visible(el) : null;
-      if (r && !tooBig(r)) {
-        target = r;
-        how = 'class';
-        break;
-      }
+      if (!els.length || els.length >= fewest) continue;
+      const r = els.map(visible).find((x) => x && !tooBig(x));
+      if (!r) continue;
+      target = r;
+      fewest = els.length;
+      how = 'class';
     }
   }
+  // 4. Last resort: whatever changed on the page since the edit (logic edits, utility classes).
+  if (!target && !(p.strict && named) && (target = fromMutations(false) ?? fromMutations(true))) how = 'mutation';
+
+  if (!target && p.keepOnMiss) return { found: false, how };
 
   tag.textContent = p.label;
   // Hide the tag when empty so pointer-only edit mode shows literally just the cursor.
@@ -538,10 +574,25 @@ export function cssSelectorsOfEdit(file: string, text: string, isDiff: boolean):
   return [...new Set(sels)].slice(0, 8);
 }
 
+/**
+ * className strings of an edit as one combined selector ("a b c" → ".a.b.c"): together even
+ * everyday utility classes usually describe exactly one element.
+ */
+export function classSelectorsOfEdit(added: string): string[] {
+  const out = new Set<string>();
+  for (const m of added.slice(0, 40_000).matchAll(/\bclass(?:Name)?\s*=\s*\{?\s*(["'`])([^"'`$\n]{3,400})\1/g)) {
+    const names = m[2]!.trim().split(/\s+/).filter((c) => /^-?[A-Za-z_!@][^\s"'`{}<>\\]*$/.test(c));
+    if (names.length < 2) continue;
+    out.add(names.slice(0, 30).map((c) => `.${c.replace(/[^\w-]/g, '\\$&')}`).join(''));
+    if (out.size >= 4) break;
+  }
+  return [...out];
+}
+
 /** All locating hints of one edit: texts, ".class" names and "css:<selector>" rules. */
 export function stepFragments(file: string, added: string, diff?: string): string[] {
   const f = editFragments(added);
-  const sels = cssSelectorsOfEdit(file, diff ?? added, !!diff);
+  const sels = STYLE_FILE.test(file) ? cssSelectorsOfEdit(file, diff ?? added, !!diff) : classSelectorsOfEdit(added);
   let texts = f.texts;
   if (diff) {
     // A rewritten line repeats its unchanged texts: point only at what is really new.

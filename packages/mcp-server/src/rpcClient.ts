@@ -72,6 +72,19 @@ export class WorkbenchRpcError extends Error {
   }
 }
 
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+/** One HTTP call stays well below undici's 300 s header limit; longer waits are many short calls. */
+const SLICE_MS = 45_000;
+/** How long a dropped connection may take to come back (the Workbench re-opens its SSH tunnel by itself). */
+const RECONNECT_MS = 8_000;
+
+/** System/undici error code behind a failed fetch ("fetch failed" hides it in cause). */
+function errorCode(error: unknown): string {
+  const e = error as { code?: unknown; cause?: { code?: unknown; errors?: { code?: unknown }[] } } | null;
+  const code = e?.cause?.code ?? e?.cause?.errors?.[0]?.code ?? e?.code;
+  return typeof code === 'string' ? code : '';
+}
+
 function trimSlashes(url: string): string {
   let end = url.length;
   while (end > 0 && url[end - 1] === '/') end--;
@@ -102,6 +115,8 @@ export class WorkbenchRpcClient implements WorkbenchRpcApi {
   private readonly fetchImpl: FetchLike;
   private readonly timeoutMs: number;
   private readonly explicitToken: string | undefined;
+  /** Unreachable a moment ago: the next calls fail right away instead of waiting for a reconnect again. */
+  private downUntil = 0;
 
   constructor(options: WorkbenchRpcClientOptions = {}) {
     this.baseUrl = trimSlashes(options.baseUrl ?? resolveRpcBaseUrl());
@@ -113,7 +128,7 @@ export class WorkbenchRpcClient implements WorkbenchRpcApi {
   private async request<T>(
     method: 'GET' | 'POST',
     path: string,
-    options: { query?: Record<string, string | number | boolean | undefined>; body?: unknown; timeoutMs?: number } = {},
+    options: { query?: Record<string, string | number | boolean | undefined>; body?: unknown; timeoutMs?: number; repeatable?: boolean } = {},
   ): Promise<T> {
     const url = new URL(this.baseUrl + path);
     for (const [key, value] of Object.entries(options.query ?? {})) {
@@ -127,28 +142,45 @@ export class WorkbenchRpcClient implements WorkbenchRpcApi {
         ...(method === 'POST' ? { 'content-type': 'application/json' } : {}),
         ...(token ? { 'x-workbench-token': token } : {}),
       },
-      signal: AbortSignal.timeout(options.timeoutMs ?? this.timeoutMs),
     };
     if (method === 'POST') init.body = JSON.stringify(options.body ?? {});
 
+    const timeoutMs = options.timeoutMs ?? this.timeoutMs;
+    const reconnectUntil = Date.now() < this.downUntil ? 0 : Date.now() + Math.min(RECONNECT_MS, timeoutMs / 2);
     let response: Response;
-    try {
-      response = await this.fetchImpl(url.toString(), init);
-    } catch (error) {
-      if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
-        throw new WorkbenchRpcError(
-          `Workbench Desktop did not answer ${method} ${path} within ${options.timeoutMs ?? this.timeoutMs} ms (${this.baseUrl}).`,
-        );
-      }
+    let raw: string;
+    for (;;) {
+      try {
+        init.signal = AbortSignal.timeout(timeoutMs);
+        response = await this.fetchImpl(url.toString(), init);
+        raw = await response.text();
+        this.downUntil = 0;
+        break;
+      } catch (error) {
+        const code = errorCode(error);
+        if ((error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) || /^UND_ERR_(HEADERS|BODY)_TIMEOUT$/.test(code)) {
+          throw new WorkbenchRpcError(
+            `Workbench Desktop is connected but still busy: no answer to ${method} ${path} within ${timeoutMs} ms (${this.baseUrl}). Call the tool again.`,
+          );
+        }
+        // Refused = never sent. A connection cut half way is only repeated when that cannot do something twice.
+        const retry = code === 'ECONNREFUSED' || ((method === 'GET' || options.repeatable === true) && /^(ECONNRESET|EPIPE|UND_ERR_SOCKET)$/.test(code));
+        if (retry && Date.now() < reconnectUntil) {
+          await sleep(500);
+          continue;
+        }
+        this.downUntil = Date.now() + 30_000;
       throw new WorkbenchRpcError(
         `Workbench Desktop is not running or not reachable at ${this.baseUrl}. ` +
-          'Start the Visual Workbench app (or set WORKBENCH_RPC_URL) and try again.',
-        null,
-        true,
-      );
+          'Start the Visual Workbench app (or set WORKBENCH_RPC_URL) and try again. ' +
+          'Meanwhile keep editing files – they show up as soon as it is back; do not start a dev server yourself.' +
+          (code ? ` (${code})` : ''),
+          null,
+          true,
+        );
+      }
     }
 
-    const raw = await response.text();
     let parsed: unknown = undefined;
     if (raw) {
       try {
@@ -220,14 +252,14 @@ export class WorkbenchRpcClient implements WorkbenchRpcApi {
     return this.request('POST', '/versions/diff', { body: payload, timeoutMs: 200000 });
   }
   ensureDev(payload: EnsureDevPayload): Promise<EnsureDevResult> {
-    return this.request('POST', '/dev/ensure', { body: payload, timeoutMs: Math.min(600000, (payload.timeoutMs ?? 180000) + 60000) });
+    return this.ensureDevSliced(payload);
   }
   installOnPhone(payload: PhoneInstallOptions & { timeoutMs?: number; cancel?: boolean; status?: boolean }): Promise<PhoneInstallStatus> {
     if (payload.status) return this.request('GET', '/phone/status', { timeoutMs: 15000 });
-    return this.request('POST', '/phone/install', { body: payload, timeoutMs: Math.min(960000, (payload.timeoutMs ?? 600000) + 60000) });
+    return this.installPolled(payload);
   }
   getErrors(payload: GetErrorsPayload): Promise<GetErrorsResult> {
-    return this.request('POST', '/errors', { body: payload, timeoutMs: 15000 });
+    return this.request('POST', '/errors', { body: payload, timeoutMs: 15000, repeatable: payload.keep === true });
   }
   getWhiteboard(payload: { project?: string }): Promise<WhiteboardGetResult> {
     return this.request('POST', '/whiteboard', { body: payload, timeoutMs: 15000 });
@@ -239,5 +271,35 @@ export class WorkbenchRpcClient implements WorkbenchRpcApi {
     return this.request('POST', '/whiteboard/claim', { body: payload, timeoutMs: 10000 });
   }
 
+  /** Waits in short calls until the page answers, the start failed or the time is used up. */
+  private async ensureDevSliced(payload: EnsureDevPayload): Promise<EnsureDevResult> {
+    const t0 = Date.now();
+    const total = Math.min(600_000, payload.timeoutMs ?? 180_000);
+    let restart = payload.restart;
+    for (;;) {
+      const left = Math.max(1000, total - (Date.now() - t0));
+      const slice = Math.min(SLICE_MS, left);
+      const body: EnsureDevPayload = { ...payload, timeoutMs: slice };
+      if (!restart) delete body.restart;
+      // Opening a project may take longer than the slice itself (mirror check, SSH).
+      const r = await this.request<EnsureDevResult>('POST', '/dev/ensure', { body, timeoutMs: slice + 60_000, repeatable: !restart });
+      restart = false;
+      const waiting = !r.ok && (r.status === 'starting' || r.status === 'reloading' || r.status === 'running');
+      const wrongProject = /anderes Projekt|another project/i.test(r.detail ?? '');
+      if (!waiting || wrongProject || Date.now() - t0 >= total - 500) return { ...r, waitedMs: Date.now() - t0 };
+      await sleep(300);
+    }
+  }
 
+  /** Starts the install and follows its status in short calls (a build takes minutes). */
+  private async installPolled(payload: PhoneInstallOptions & { timeoutMs?: number; cancel?: boolean }): Promise<PhoneInstallStatus> {
+    const t0 = Date.now();
+    const total = Math.min(900_000, payload.timeoutMs ?? 600_000);
+    let s = await this.request<PhoneInstallStatus>('POST', '/phone/install', { body: { ...payload, timeoutMs: 0 }, timeoutMs: 60_000 });
+    while (s.running && !payload.cancel && Date.now() - t0 < total) {
+      await sleep(Math.min(1500, Math.max(50, total - (Date.now() - t0))));
+      s = await this.request<PhoneInstallStatus>('GET', '/phone/status', { timeoutMs: 15_000 });
+    }
+    return s;
+  }
 }

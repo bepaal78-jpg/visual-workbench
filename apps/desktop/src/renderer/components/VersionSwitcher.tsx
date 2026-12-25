@@ -230,7 +230,7 @@ export function VersionSwitcher() {
             <div className="flex items-center gap-2 px-3 pt-2.5 pb-1.5">
               <Layers size={13} className="text-muted" />
               <span className="text-[12.5px] font-semibold">Versionen</span>
-              <span className="truncate text-[11px] text-faint">{list?.current?.name}</span>
+              <span className="truncate text-[11px] text-faint" data-no-i18n>{list?.current?.name}</span>
               <IconButton size="xs" className="ml-auto" label="Neu suchen" onClick={() => void load(true)} disabled={loading}>
                 <RefreshCw size={12} className={loading ? 'animate-spin' : undefined} />
               </IconButton>
@@ -265,7 +265,8 @@ export function VersionSwitcher() {
                       active={view.active?.id === v.id}
                       busy={busyId === v.id}
                       icon={v.group === 'page' ? <FileCode2 size={13} /> : v.remote ? <Cloud size={13} /> : <Layers size={13} />}
-                      name={v.name}
+                      userName
+                    name={v.name}
                       detail={[v.kind === 'project' ? [v.detail, 'öffnet als Projekt'].filter(Boolean).join(' · ') : v.detail, relativeTime(v.modifiedAt)].filter(Boolean).join(' · ')}
                       title={`${v.location}${v.kind === 'project' ? '\nBraucht einen eigenen Dev-Server – wird als Projekt geöffnet.' : ''}`}
                       onClick={() => void show(v)}
@@ -296,6 +297,7 @@ function Row({
   busy,
   icon,
   name,
+  userName,
   detail,
   title,
   onClick,
@@ -308,6 +310,7 @@ function Row({
   busy?: boolean;
   icon: React.ReactNode;
   name: string;
+  userName?: boolean;
   detail?: string;
   title?: string;
   onClick: () => void;
@@ -358,7 +361,7 @@ function Row({
           {busy ? <Loader2 size={13} className="animate-spin" /> : icon}
         </span>
         <span className="min-w-0 flex-1">
-          <span className={cn('block truncate text-[12.5px]', active ? 'font-semibold text-accent-ink' : 'text-fg')}>{name}</span>
+          <span className={cn('block truncate text-[12.5px]', active ? 'font-semibold text-accent-ink' : 'text-fg')} data-no-i18n={userName || undefined}>{name}</span>
           {detail && <span className="block truncate text-[10.5px] text-faint">{detail}</span>}
         </span>
       </button>

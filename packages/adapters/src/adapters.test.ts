@@ -299,6 +299,45 @@ describe('DevServerManager', () => {
     assert.equal(isAlive(serverPid), false, 'no orphan dev server process');
   });
 
+  it('reports a crash loop of the server supervisor with its reason and recovers by itself', async () => {
+    const dir = tempProject({});
+    const script = path.join(dir, 'supervisor.cjs');
+    writeFileSync(
+      script,
+      `console.log('[workbench] Pakete fehlen – werden auf dem Server installiert …');
+       setTimeout(() => console.log('[workbench] Pakete installiert.'), 300);
+       let n = 0;
+       const t = setInterval(() => {
+         if (++n > 3) return clearInterval(t);
+         console.log('  Local: http://localhost:5598/');
+         console.error('sh: 1: next: not found');
+         console.log('[workbench] Dev-Server abgestürzt (Code 127) – startet in 2 s automatisch neu.');
+       }, 500);
+       setInterval(() => {}, 1000);`,
+    );
+    let up = false;
+    const manager = new DevServerManager({
+      enableFileWatcher: false,
+      fetchImpl: (async () => {
+        if (!up) throw new Error('refused');
+        return new Response('ok');
+      }) as unknown as typeof fetch,
+    });
+    const phases = new Set<string>();
+    manager.on('state', (s) => s.phase && phases.add(s.phase));
+    try {
+      await manager.start({ projectPath: dir, framework: 'web-vite', command: `"${process.execPath}" "${script}"`, desktopUrl: 'http://localhost:5598/' });
+      await waitFor(() => manager.getState().status === 'error', 15000, 'crash loop reported');
+      assert.match(manager.getState().errorMessage ?? '', /immer wieder ab.*"next" nicht gefunden/);
+      assert.ok(phases.has('installing'));
+      up = true;
+      await waitFor(() => manager.getState().status === 'running', 15000, 'recovered');
+      assert.equal(manager.getState().errorMessage, null);
+    } finally {
+      await manager.dispose();
+    }
+  });
+
   it('times out honestly when no reload happens', async () => {
     const dir = tempProject({});
     const { command } = fixtureCommand(dir);

@@ -287,6 +287,7 @@ export class WorkbenchRpcServer {
         const payload = input as unknown as InteractPayload;
         asSurface(payload.surface);
         if (typeof payload.action !== 'string') throw new HttpError(400, 'action is required');
+        if (payload.target !== undefined && typeof payload.target !== 'string') throw new HttpError(400, 'target must be a string');
         return this.api.interact(payload);
       }
       case '/annotations': {
@@ -298,7 +299,8 @@ export class WorkbenchRpcServer {
         requirePost();
         const payload = input as unknown as AddAiAnnotationPayload;
         asSurface(payload.surface);
-        const r = payload.rect;
+        if (payload.target !== undefined && (typeof payload.target !== 'string' || !payload.target.trim())) throw new HttpError(400, 'target must be a selector or visible text');
+        const r = payload.target ? { x: 0, y: 0, width: 1, height: 1 } : payload.rect;
         if (!r || [r.x, r.y, r.width, r.height].some((n) => typeof n !== 'number' || !Number.isFinite(n))) {
           throw new HttpError(400, 'rect {x,y,width,height} (normalized 0..1) is required');
         }
