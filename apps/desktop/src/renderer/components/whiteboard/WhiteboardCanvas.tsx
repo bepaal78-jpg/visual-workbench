@@ -485,9 +485,13 @@ export function WhiteboardCanvas() {
     takePendingReveal();
     fitTo(hits, 1.1);
     setGlow(ids);
+  }, [revealTick, board, loaded, fitTo]);
+  // Own effect: taking the reveal re-runs the one above, which must not cancel this timer.
+  useEffect(() => {
+    if (!glow.size) return;
     const t = window.setTimeout(() => setGlow(new Set()), 2600);
     return () => window.clearTimeout(t);
-  }, [revealTick, board, loaded, fitTo]);
+  }, [glow]);
   // First open of a board with content but no stored view: fit.
   const fittedKey = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -1710,8 +1714,8 @@ function NodeView({
     <span
       className={cn(
         'pointer-events-none absolute rounded-full bg-ai/90 px-1.5 font-semibold text-black transition-opacity',
-        // Cards only show it on hover/selection, so AI boards stay calm; frames always do.
-        node.type !== 'frame' && !selected && !glow && 'opacity-0 group-hover:opacity-100',
+        // Only on hover or for the one selected card, so AI boards stay calm.
+        !(selected && single) && 'opacity-0 group-hover:opacity-100',
       )}
       style={{ top: -7 / zoom, right: -6 / zoom, fontSize: Math.max(8, 9 / zoom), lineHeight: 1.5, transformOrigin: 'top right' }}
       title="Von der KI"
@@ -1756,7 +1760,7 @@ function NodeView({
 
   if (node.type === 'frame') {
     return (
-      <div className="pointer-events-none absolute" style={base}>
+      <div className="group pointer-events-none absolute" style={base}>
         <div className="absolute inset-0 rounded-xl" style={{ background: 'rgb(255 255 255 / 0.018)', boxShadow: `inset 0 0 0 ${1.25 / zoom}px ${color.border}` }} />
         <div
           data-wb-node={node.id}

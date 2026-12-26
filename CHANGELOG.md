@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
-## [0.1.107] - 2026-12-25
+## [0.1.107] - 2026-12-27
 
 ### Added
 - The setup card for the phone build tools can be minimized while it installs. It opens again by itself if something goes wrong.
@@ -12,6 +12,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 - The update card and the setup card no longer cover each other.
+- Whiteboard: the purple glow and the “AI” badges on everything the AI drew no longer stay forever. The glow ends after a moment, the badge only shows on hover or on the selected card.
 
 ## [0.1.106] - 2026-12-25
 

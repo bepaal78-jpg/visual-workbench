@@ -442,8 +442,11 @@ export function createMockWorkbenchApi(): WorkbenchApi {
       whiteboard = merged;
       return merged;
     },
-    onWhiteboard() {
-      return () => undefined;
+    onWhiteboard(cb) {
+      // Dev hook for visual tests: dispatch `wb-mock-whiteboard` with the event as detail.
+      const on = (e: Event): void => cb((e as CustomEvent).detail);
+      window.addEventListener('wb-mock-whiteboard', on);
+      return () => window.removeEventListener('wb-mock-whiteboard', on);
     },
     async checkT3Connection(): Promise<T3ConnectionStatus> {
       return { connected: false, projectTitle: state.config.t3Code.projectTitle, mcpPort: state.config.t3Code.mcpPort };
