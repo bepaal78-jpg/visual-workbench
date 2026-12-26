@@ -203,6 +203,8 @@ export function T3EmbedPanel() {
           data-surface="t3"
           src={startUrl}
           partition="persist:wb-t3"
+          // Without it Electron drops links with a new window before the main process can open them in the browser.
+          allowpopups={'true' as unknown as boolean}
           className="h-full w-full flex-1 bg-canvas"
           style={{ display: 'flex' }}
         />
@@ -238,6 +240,7 @@ export function T3EmbedPanel() {
               ref={islandRef}
               src={islandSrc}
               partition="persist:wb-t3"
+              allowpopups={'true' as unknown as boolean}
               useragent={`${navigator.userAgent} WBIsland`}
               className="wb-t3-island-view fixed inset-x-0 bottom-0 top-12 bg-transparent"
               data-visible={islandShown ? 'true' : undefined}

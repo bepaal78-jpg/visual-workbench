@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.108] - 2026-12-27
+
+### Fixed
+- Links in the embedded T3 Code chat open in the browser again.
+
 ## [0.1.107] - 2026-12-27
 
 ### Added
@@ -184,7 +189,8 @@ First public release.
 - Built-in MCP server, so agents can see and drive the previews.
 - Remote projects over SSH, mirrored on your PC.
 
-[Unreleased]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.107...HEAD
+[Unreleased]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.108...HEAD
+[0.1.108]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.107...v0.1.108
 [0.1.107]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.106...v0.1.107
 [0.1.106]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.105...v0.1.106
 [0.1.105]: https://github.com/bepaal78-jpg/visual-workbench/compare/v0.1.104...v0.1.105
